@@ -1,0 +1,8 @@
+// Per-deployment iOS settings. Values here are substituted into Info.plist.
+//
+// Reversed iOS OAuth client ID from Google Cloud Console, e.g.
+//   client ID     1234567890-abcdef.apps.googleusercontent.com
+//   reversed      com.googleusercontent.apps.1234567890-abcdef
+GOOGLE_REVERSED_CLIENT_ID = com.googleusercontent.apps.REPLACE_ME
+// Custom scheme of the Microsoft (Entra ID) redirect URI, e.g. com.example.wholehealth://oauthredirect
+MICROSOFT_REDIRECT_SCHEME = com.example.wholehealth
