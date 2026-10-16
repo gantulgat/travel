@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
 import { requestContext, type AppServices } from '../app.js';
+import { eraseAccount } from './account-erasure.js';
 
 const preferences = z.object({
   timezone: z.string().max(64).optional(),
@@ -66,7 +67,9 @@ export const userRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request, reply) => {
-      await services.users.unlinkIdentity(request.userId, request.params.identityId);
+      const removed = await services.users.unlinkIdentity(request.userId, request.params.identityId);
+      // Best effort: an unlinked Apple ID should also disappear from the user's Apple account settings.
+      await services.appleTokens.revoke(removed);
       return reply.status(204).send();
     },
   );
@@ -102,17 +105,7 @@ export const userRoutes: FastifyPluginAsyncZod = async (app) => {
       },
     },
     async (request, reply) => {
-      const catalog = await services.integrations.catalog(request.userId);
-      for (const entry of catalog.filter((c) => c.connection)) {
-        await services.integrations
-          .disconnect(request.userId, entry.id, { purge: false, ...requestContext(request) })
-          .catch((error: unknown) =>
-            request.log.warn({ err: error }, 'disconnect during account deletion failed'),
-          );
-      }
-      await services.tokens.revokeAllForUser(request.userId);
-      await services.users.deleteUser(request.userId);
-      await services.audit.record(null, 'account.deleted', requestContext(request));
+      await eraseAccount(services, request.userId, { context: requestContext(request), logger: request.log });
       return reply.status(204).send();
     },
   );

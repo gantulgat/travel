@@ -26,11 +26,15 @@ export interface UsersTable {
 export interface UserIdentitiesTable {
   id: Generated<string>;
   user_id: string;
-  provider: 'google' | 'microsoft';
+  provider: 'google' | 'microsoft' | 'apple';
   subject: string;
   email: string | null;
   created_at: Generated<Date>;
   last_login_at: Generated<Date>;
+  /** Provider refresh token (TokenCipher envelope); kept for Apple so it can be revoked. */
+  provider_refresh_token_enc: string | null;
+  /** Client ID the provider refresh token was issued to (needed to revoke it). */
+  provider_client_id: string | null;
 }
 
 export interface RefreshTokensTable {
@@ -149,6 +153,7 @@ export interface Database {
 
 export type User = Selectable<UsersTable>;
 export type NewUser = Insertable<UsersTable>;
+export type UserIdentity = Selectable<UserIdentitiesTable>;
 export type UserUpdate = Updateable<UsersTable>;
 export type Workout = Selectable<WorkoutsTable>;
 export type HealthSample = Selectable<HealthSamplesTable>;

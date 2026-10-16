@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose';
 import { sql } from 'kysely';
 import type { FastifyInstance } from 'fastify';
@@ -5,13 +6,17 @@ import { buildApp } from '../src/app.js';
 import { loadConfig, type Config } from '../src/config.js';
 import { createDatabase, type DB } from '../src/db/database.js';
 import { migrateToLatest } from '../src/db/migrator.js';
-import { OidcIdTokenVerifier } from '../src/auth/id-token-verifier.js';
+import { appleAudiences } from '../src/auth/apple-client.js';
+import { APPLE_ISSUER, OidcIdTokenVerifier } from '../src/auth/id-token-verifier.js';
 import { InMemoryJobQueue } from '../src/jobs/job-queue.js';
+import { sha256 } from '../src/lib/crypto.js';
 import type { FetchFn } from '../src/lib/http.js';
 
 export const GOOGLE_CLIENT_ID = 'test-google-client.apps.googleusercontent.com';
 export const MICROSOFT_CLIENT_ID = '00000000-1111-2222-3333-444444444444';
 export const MICROSOFT_TENANT = '9188040d-6c67-4c5b-b112-36a304b66dad';
+export const APPLE_BUNDLE_ID = 'com.example.wholehealth';
+export const APPLE_SERVICES_ID = 'com.example.wholehealth.signin';
 
 export function testConfig(overrides: Record<string, string> = {}): Config {
   return loadConfig({
@@ -50,14 +55,21 @@ export class FakeIdentityProvider {
     return new FakeIdentityProvider(privateKey, { keys: [jwk] });
   }
 
-  verifier(options: { allowedTenants?: string[] } = {}) {
-    const keySet = createLocalJWKSet(this.jwks);
+  /** The JWKS as a jose key resolver (stands in for every provider's published keys). */
+  get keySet() {
+    return createLocalJWKSet(this.jwks);
+  }
+
+  verifier(options: { allowedTenants?: string[]; appleClientIds?: string[] } = {}) {
+    const keySet = this.keySet;
     return new OidcIdTokenVerifier({
       googleClientIds: [GOOGLE_CLIENT_ID],
       microsoftClientId: MICROSOFT_CLIENT_ID,
       microsoftAllowedTenants: options.allowedTenants ?? [],
+      appleClientIds: options.appleClientIds ?? [],
       googleJwks: keySet,
       microsoftJwks: keySet,
+      appleJwks: keySet,
     });
   }
 
@@ -87,6 +99,45 @@ export class FakeIdentityProvider {
     );
   }
 
+  /**
+   * Sign in with Apple ID token. The `nonce` claim is SHA-256(rawNonce), as the app
+   * asks Apple for; pass rawNonce null for a token without one.
+   */
+  async appleToken(
+    sub: string,
+    options: { rawNonce?: string | null; aud?: string; claims?: Record<string, unknown> } = {},
+  ): Promise<string> {
+    const rawNonce = options.rawNonce === undefined ? 'test-raw-nonce' : options.rawNonce;
+    return this.sign(
+      {
+        email: `${sub.replace(/\W/g, '')}@privaterelay.appleid.com`,
+        email_verified: 'true',
+        is_private_email: 'true',
+        ...(rawNonce === null ? {} : { nonce: sha256(rawNonce), nonce_supported: true }),
+        ...options.claims,
+      },
+      { sub, iss: APPLE_ISSUER, aud: options.aud ?? APPLE_BUNDLE_ID },
+    );
+  }
+
+  /**
+   * Apple server-to-server notification JWT. Apple encodes `events` as a JSON string;
+   * a string argument is used verbatim.
+   */
+  async appleNotification(
+    events: Record<string, unknown> | string,
+    options: { aud?: string; eventsAsObject?: boolean } = {},
+  ): Promise<string> {
+    const claim = typeof events === 'string' || options.eventsAsObject ? events : JSON.stringify(events);
+    return new SignJWT({ events: claim })
+      .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
+      .setIssuer(APPLE_ISSUER)
+      .setAudience(options.aud ?? APPLE_BUNDLE_ID)
+      .setIssuedAt()
+      .setJti(randomUUID())
+      .sign(this.privateKey);
+  }
+
   private async sign(
     claims: Record<string, unknown>,
     std: { sub: string; iss: string; aud: string },
@@ -113,7 +164,7 @@ export async function truncateAll(db: DB): Promise<void> {
 }
 
 /** Route table for faking outbound provider HTTP calls. */
-export type FakeRoute = (url: URL, init: RequestInit) => Response | Promise<Response> | undefined;
+export type FakeRoute = (url: URL, init: RequestInit) => Response | undefined | Promise<Response | undefined>;
 
 export function fakeFetch(routes: FakeRoute[], calls: { url: URL; init: RequestInit }[] = []): FetchFn {
   return (async (input: string | URL | Request, init: RequestInit = {}) => {
@@ -139,9 +190,9 @@ export interface TestContext {
 }
 
 export async function createTestContext(
-  options: { fetch?: FetchFn; now?: () => Date } = {},
+  options: { fetch?: FetchFn; now?: () => Date; config?: Record<string, string> } = {},
 ): Promise<TestContext> {
-  const config = testConfig();
+  const config = testConfig(options.config);
   const db = createDatabase(config);
   await resetDatabase(db);
   const idp = await FakeIdentityProvider.create();
@@ -150,7 +201,8 @@ export async function createTestContext(
     config,
     db,
     jobs,
-    idTokenVerifier: idp.verifier(),
+    idTokenVerifier: idp.verifier({ appleClientIds: appleAudiences(config) }),
+    appleJwks: idp.keySet,
     fetch: options.fetch,
     now: options.now,
   });

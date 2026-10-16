@@ -20,10 +20,10 @@ flowchart TB
 
   subgraph Server["API server (Node.js 22, Fastify 5)"]
     direction TB
-    Auth["auth: OIDC ID-token verification,<br/>JWT access + rotating refresh tokens"]
+    Auth["auth: OIDC ID-token verification<br/>(Google, Microsoft, Apple),<br/>JWT access + rotating refresh tokens"]
     Health["health: ingest, de-dup, daily summaries"]
     Integr["integrations: OAuth connect,<br/>token refresh, provider adapters"]
-    Hooks["webhooks: Strava, Withings"]
+    Hooks["webhooks: Strava, Withings,<br/>Apple sign-in notifications"]
   end
   Worker["Worker (pg-boss)<br/>syncs, webhooks, cron"]
   DB[("PostgreSQL 17 + TimescaleDB<br/>health_samples hypertable, workouts,<br/>users, connections, audit, pgboss.*")]
@@ -49,8 +49,8 @@ flowchart TB
 |---|---|
 | `config.ts` | Validates every environment variable with zod at start-up; production refuses non-HTTPS `PUBLIC_BASE_URL`. |
 | `db/` | Kysely database types, migrations, optional TimescaleDB conversion (`ensureTimescale`). |
-| `auth/` | `OidcIdTokenVerifier` (Google and Microsoft JWKS, issuer/audience/tenant checks), `TokenService` (HS256 access JWTs, hashed rotating refresh tokens with reuse detection), routes. |
-| `users/` | Profile, preferences (time zone, units, source priority), identity linking, NDJSON export, account deletion. |
+| `auth/` | `OidcIdTokenVerifier` (Google, Microsoft and Apple JWKS, issuer/audience/tenant checks, Apple nonce), `TokenService` (HS256 access JWTs, hashed rotating refresh tokens with reuse detection), Sign in with Apple support (`apple-client.ts`: ES256 client secrets, code exchange and revocation; `apple-tokens.ts`: encrypted Apple refresh tokens; `apple-notifications.ts`: server-to-server notifications), routes including the Android `/v1/auth/apple/callback` relay. |
+| `users/` | Profile, preferences (time zone, units, source priority), identity linking, NDJSON export, account deletion (`account-erasure.ts`, shared by `DELETE /v1/me` and Apple's `account-deleted` notification). |
 | `health/` | Metric catalogue and unit conversion (`metrics.ts`), ingestion and queries (`health-service.ts`). |
 | `workouts/`, `devices/` | Workout storage and listing; registered phones and their last sync. |
 | `integrations/` | `CloudProvider` interface, provider registry, `IntegrationService` (OAuth state + PKCE, callback, encrypted tokens, refresh under row lock, sync orchestration), webhook routes, providers `strava.ts`, `withings.ts`, `google-health.ts`. |
@@ -75,8 +75,10 @@ erDiagram
     text display_name
     jsonb preferences "timezone, units, sourcePriority" }
   user_identities { uuid id PK
-    text provider "google | microsoft"
-    text subject "UNIQUE(provider, subject)" }
+    text provider "google | microsoft | apple"
+    text subject "UNIQUE(provider, subject)"
+    text provider_refresh_token_enc "AES-256-GCM, Apple only"
+    text provider_client_id "client ID the token was issued to" }
   refresh_tokens { uuid id PK
     uuid family_id
     text token_hash "SHA-256, never the token"
@@ -109,6 +111,13 @@ erDiagram
 **Idempotency.** Every ingest is an upsert on `(user_id, source_platform, external_id, start_time)`. External IDs come from the source: HealthKit UUIDs and Health Connect record IDs prefixed with the plugin type, `meas:<grpid>:<type>` for Withings, activity IDs for Strava, data-point names for Google Health. When a source has none, the server derives a SHA-256 of the sample's content. Re-uploading a window is therefore always safe, which is what makes the overlapping sync windows work.
 
 **TimescaleDB.** With `ENABLE_TIMESCALE=true`, `health_samples` becomes a hypertable partitioned by `start_time` in 30-day chunks, and chunks older than 60 days are compressed (segment by `user_id, type`). Both the primary key and the unique key include `start_time`, as hypertables require.
+
+## Sign-in and account lifecycle
+
+* **Identity providers**: Google, Microsoft (Entra ID) and Apple. The app obtains an OpenID Connect ID token from the provider and exchanges it at `POST /v1/auth/sign-in` for the server's own access and refresh tokens. A `user_identities` row (provider + subject) points at the user; one user can link several. Setup and the full flows are in [AUTH_SETUP.md](AUTH_SETUP.md).
+* **Apple specifics**: the ID token must carry the SHA-256 of a nonce the app sends alongside it. On iOS the app signs in natively with its bundle ID; on Android it runs Apple's web flow with a Services ID, and `/v1/auth/apple/callback` only relays Apple's form post back into the app.
+* **Revocation**: at Apple sign-in the server redeems the authorization code for an Apple refresh token, stored encrypted only so it can be revoked at Apple when the account is deleted, Apple is unlinked, or Apple reports that the user withdrew consent or deleted their Apple Account (App Store guideline 5.1.1(v)). These calls are best effort and never block sign-in, unlinking or deletion.
+* **Notifications**: Apple posts signed JWTs to `/webhooks/apple`. Unlike the Strava and Withings webhooks, their content is trusted once the signature checks out: `consent-revoked` signs the user out everywhere, `account-deleted` removes the Apple sign-in and erases the account if it was the only sign-in method, `email-enabled` updates the stored email.
 
 ## Sync flows
 

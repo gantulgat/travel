@@ -6,7 +6,7 @@ This page covers the infrastructure behind the **main data store**: the API serv
 
 | Component | Software | Stateful? | Notes |
 |---|---|---|---|
-| Reverse proxy / TLS | Caddy 2 (bundled) or any load balancer | No | Terminates HTTPS. A public TLS endpoint is **mandatory**: OAuth callbacks and webhooks from Strava, Withings and Google only reach HTTPS URLs. |
+| Reverse proxy / TLS | Caddy 2 (bundled) or any load balancer | No | Terminates HTTPS. A public TLS endpoint is **mandatory**: OAuth callbacks and webhooks from Strava, Withings, Google and Apple only reach HTTPS URLs. |
 | API server | Node.js 22 LTS (Docker image `server/Dockerfile`) | No | Stateless, so scale it horizontally. Serves the mobile app, OAuth callbacks and webhooks. |
 | Worker | Same image, `node dist/worker.js` | No | Integration syncs, Strava webhook processing, cron schedules. Run 1+ replicas. |
 | Database | **PostgreSQL 15–17** (17 recommended). **TimescaleDB 2.13+** extension recommended | **Yes** | Single source of truth. The job queue (pg-boss) also lives here, so **no Redis is needed**. |
@@ -63,7 +63,7 @@ Other tables (`workouts`, `users`, `integration_connections`, `audit_events`, pg
 
 | Port | Purpose |
 |---|---|
-| 443/tcp (+ 443/udp for HTTP/3) | API, OAuth callbacks (`/v1/integrations/*/callback`), webhooks (`/webhooks/strava`, `/webhooks/withings`) |
+| 443/tcp (+ 443/udp for HTTP/3) | API, OAuth callbacks (`/v1/integrations/*/callback`, `/v1/auth/apple/callback`), webhooks (`/webhooks/strava`, `/webhooks/withings`, `/webhooks/apple`) |
 | 80/tcp | Let's Encrypt HTTP-01 challenge, then redirects to HTTPS |
 
 The database port (5432) must **not** be exposed publicly. Allow it only from API and worker hosts (security group / private network).
@@ -74,6 +74,7 @@ The database port (5432) must **not** be exposed publicly. Allow it only from AP
 |---|---|
 | `www.googleapis.com` | Google ID token signing keys (JWKS) |
 | `login.microsoftonline.com` | Microsoft ID token signing keys (JWKS) |
+| `appleid.apple.com` | Sign in with Apple: ID token and notification signing keys (JWKS), authorization-code exchange, token revocation |
 | `www.strava.com` | Strava OAuth + API |
 | `account.withings.com`, `wbsapi.withings.net` | Withings OAuth + API |
 | `accounts.google.com`, `oauth2.googleapis.com`, `health.googleapis.com` | Google Health API (Fitbit / Pixel) |

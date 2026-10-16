@@ -1,17 +1,20 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:whole_health/app.dart';
 import 'package:whole_health/core/api/api_client.dart';
 import 'package:whole_health/core/auth/token_store.dart';
 import 'package:whole_health/core/config/app_config.dart';
 import 'package:whole_health/core/providers.dart';
 import 'package:whole_health/core/storage/app_preferences.dart';
+import 'package:whole_health/features/auth/data/apple_nonce.dart';
 import 'package:whole_health/features/auth/data/sso_client.dart';
 import 'package:whole_health/features/health/data/device_health_reader.dart';
 
@@ -20,10 +23,10 @@ class FakeSso implements SsoClient {
   Object? failure;
 
   @override
-  Future<String> obtainIdToken(IdentityProvider provider) async {
+  Future<SsoCredential> obtainCredential(IdentityProvider provider) async {
     requested = provider;
     if (failure != null) throw failure!;
-    return 'fake-id-token-for-${provider.name}';
+    return SsoCredential(idToken: 'fake-id-token-for-${provider.name}');
   }
 
   @override
@@ -192,8 +195,10 @@ void main() {
     when(() => prefs.backgroundSyncEnabled()).thenAnswer((_) async => false);
   });
 
-  Widget app() {
-    const config = AppConfig(
+  /// [appleServicesId] enables Sign in with Apple on Android (the default test platform).
+  /// [platformSso] uses the real SSO client, whose Apple plugin channel the test mocks.
+  Widget app({String appleServicesId = '', bool platformSso = false}) {
+    final config = AppConfig(
       apiBaseUrl: 'https://api.test',
       googleServerClientId: 'web-client',
       googleIosClientId: 'ios-client',
@@ -201,13 +206,15 @@ void main() {
       microsoftTenant: 'common',
       microsoftRedirectUri: 'com.example.wholehealth://oauthredirect',
       integrationCallbackScheme: 'wholehealth',
+      appleServicesId: appleServicesId,
+      appleRedirectUri: '',
     );
     return ProviderScope(
       retry: (_, _) => null,
       overrides: [
         appConfigProvider.overrideWithValue(config),
         tokenStoreProvider.overrideWithValue(tokens),
-        ssoClientProvider.overrideWithValue(sso),
+        ssoClientProvider.overrideWithValue(platformSso ? PlatformSsoClient(config) : sso),
         appPreferencesProvider.overrideWithValue(prefs),
         deviceHealthReaderProvider.overrideWithValue(reader),
         apiClientProvider.overrideWith((ref) {
@@ -225,6 +232,8 @@ void main() {
 
     expect(find.text('Continue with Google'), findsOneWidget);
     expect(find.text('Continue with Microsoft'), findsOneWidget);
+    // Android without an Apple Services ID cannot run Apple's web flow.
+    expect(find.byKey(const Key('apple-sign-in')), findsNothing);
 
     await tester.tap(find.byKey(const Key('google-sign-in')));
     await tester.pumpAndSettle();
@@ -268,5 +277,93 @@ void main() {
     await tester.tap(find.byKey(const Key('google-sign-in')));
     await tester.pumpAndSettle();
     expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('signs in with Apple and sends the nonce, authorization code and name', (tester) async {
+    final channelCalls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SignInWithApple.channel, (call) async {
+      channelCalls.add(call);
+      return {
+        'type': 'appleid',
+        'userIdentifier': '001234.abcdef',
+        'identityToken': 'apple-identity-token',
+        'authorizationCode': 'apple-authorization-code',
+        'givenName': 'Ada',
+        'familyName': 'Lovelace',
+        'email': 'ada@privaterelay.appleid.com',
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SignInWithApple.channel, null));
+
+    await tester.pumpWidget(app(appleServicesId: 'com.example.wholehealth.signin', platformSso: true));
+    await tester.pumpAndSettle();
+
+    final button = find.byKey(const Key('apple-sign-in'));
+    expect(find.text('Continue with Apple'), findsOneWidget);
+    // Android lists Apple after the other providers.
+    expect(tester.getTopLeft(button).dy, greaterThan(tester.getTopLeft(find.byKey(const Key('google-sign-in'))).dy));
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+
+    final request = (channelCalls.single.arguments as List<Object?>).single! as Map<Object?, Object?>;
+    expect(request['scopes'], ['email', 'fullName']);
+    final signIn = server.requests.firstWhere((r) => r.path == '/v1/auth/sign-in');
+    final body = signIn.data as Map<String, Object?>;
+    expect(body, {
+      'provider': 'apple',
+      'idToken': 'apple-identity-token',
+      'nonce': isA<String>(),
+      'authorizationCode': 'apple-authorization-code',
+      'fullName': {'givenName': 'Ada', 'familyName': 'Lovelace'},
+    });
+    // Apple gets the hash; the server gets the raw value to hash and compare with the token.
+    expect(request['nonce'], sha256Hex(body['nonce']! as String));
+    expect((await tokens.read())!.accessToken, 'access');
+    expect(find.text('Today'), findsWidgets);
+  });
+
+  testWidgets('offers Apple first on iOS without a Services ID', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+
+    final apple = find.byKey(const Key('apple-sign-in'));
+    expect(apple, findsOneWidget);
+    expect(tester.getTopLeft(apple).dy, lessThan(tester.getTopLeft(find.byKey(const Key('google-sign-in'))).dy));
+    expect(tester.widget<SignInWithAppleButton>(apple).style, SignInWithAppleButtonStyle.black);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('shows progress while Apple is open, and a cancel is silent', (tester) async {
+    final userDecision = Completer<void>();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SignInWithApple.channel, (call) async {
+      await userDecision.future;
+      throw PlatformException(code: 'authorization-error/canceled', message: 'cancelled');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(SignInWithApple.channel, null));
+
+    await tester.pumpWidget(app(appleServicesId: 'com.example.wholehealth.signin', platformSso: true));
+    await tester.pumpAndSettle();
+    final apple = find.byKey(const Key('apple-sign-in'));
+    FilledButton google() => tester.widget<FilledButton>(
+      find.descendant(of: find.byKey(const Key('google-sign-in')), matching: find.byType(FilledButton)),
+    );
+    await tester.ensureVisible(apple);
+    await tester.tap(apple);
+    await tester.pump();
+
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(google().onPressed, isNull);
+    expect(apple.hitTestable(), findsNothing);
+
+    userDecision.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(server.requests.where((r) => r.path == '/v1/auth/sign-in'), isEmpty);
+    expect(google().onPressed, isNotNull);
+    expect(apple.hitTestable(), findsOneWidget);
   });
 }

@@ -12,7 +12,7 @@ Run the whole system on one machine: database, API server, worker and the Flutte
 | Android Studio (Android SDK 36, emulator) | latest | `flutter doctor` |
 | Xcode (for iOS, macOS only) | 26+ | `xcodebuild -version` |
 
-Google Sign-In and Microsoft Sign-In need OAuth client IDs even for local testing. Create them first with [AUTH_SETUP.md](AUTH_SETUP.md) (10 minutes). Strava, Withings and Google Health are optional; see [INTEGRATIONS.md](INTEGRATIONS.md).
+Google Sign-In and Microsoft Sign-In need OAuth client IDs even for local testing. Create them first with [AUTH_SETUP.md](AUTH_SETUP.md) (10 minutes). Sign in with Apple is optional locally and needs an Apple Developer Program membership. Strava, Withings and Google Health are optional; see [INTEGRATIONS.md](INTEGRATIONS.md).
 
 ## 1. Database
 
@@ -40,6 +40,8 @@ JWT_SECRET=<output of: openssl rand -base64 48>
 TOKEN_ENCRYPTION_KEY=<output of: openssl rand -base64 32>
 GOOGLE_CLIENT_IDS=<web client id>,<ios client id>
 MICROSOFT_CLIENT_ID=<entra application id>
+# Optional: Sign in with Apple (AUTH_SETUP.md). The bundle ID is enough for iOS sign-in.
+APPLE_CLIENT_IDS=com.example.wholehealth
 ```
 
 Then:
@@ -67,7 +69,7 @@ The tests need a PostgreSQL database they are allowed to **wipe**:
 ```bash
 createdb -h localhost -U wholehealth wholehealth_test   # or: docker compose exec db createdb -U wholehealth wholehealth_test
 export TEST_DATABASE_URL=postgres://wholehealth:wholehealth@localhost:5432/wholehealth_test
-npm test               # 50 tests: auth, ingestion, summaries, integrations, webhooks…
+npm test               # auth (incl. Sign in with Apple), ingestion, summaries, integrations, webhooks…
 npm run typecheck && npm run lint
 ```
 
@@ -91,8 +93,16 @@ Fill in `config/dev.json`:
 | `MICROSOFT_CLIENT_ID` | Entra application (client) ID |
 | `MICROSOFT_TENANT` | `common` (any account), `organizations`, `consumers` or a tenant ID |
 | `MICROSOFT_REDIRECT_URI` | `com.example.wholehealth://oauthredirect` (must match the Entra registration) |
+| `APPLE_SERVICES_ID` | Android only: your Apple **Services ID** (e.g. `com.example.wholehealth.signin`). Leave empty to hide the Apple button on Android. iOS doesn't use it. |
+| `APPLE_REDIRECT_URI` | Usually empty, which means `${API_BASE_URL}/v1/auth/apple/callback`. Must equal the Services ID's return URL. |
 
 For iOS, also put your reversed iOS client ID into `ios/Flutter/AppConfig.xcconfig` (`GOOGLE_REVERSED_CLIENT_ID`).
+
+**Sign in with Apple locally:**
+
+* **iOS**: needs the **Sign in with Apple** capability (Xcode → Runner → Signing & Capabilities, with your team selected) and a real iPhone or a simulator signed in to an Apple Account (Settings app → *Sign in to your iPhone*). The token goes straight from the app to your server, so `http://localhost:8080` works in the simulator. Set `APPLE_CLIENT_IDS` to your bundle ID on the server.
+* **Android**: Apple posts the result to the Services ID's return URL, which must be public HTTPS on a domain name. Use a tunnel (section 4), register its host name and `https://<tunnel-host>/v1/auth/apple/callback` on the Services ID, and set `APPLE_SERVICES_ID` on both the server and the app. Quick tunnels get a new host name on every start, so a named tunnel or a reserved ngrok domain saves re-registering.
+* The server needs outbound access to `appleid.apple.com` to fetch Apple's signing keys. `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` are optional locally; without them sign-in works and the server only logs that it can't store or revoke Apple tokens.
 
 Run:
 
@@ -106,7 +116,7 @@ Plain-HTTP note: release builds only talk HTTPS. Android **debug** builds allow 
 
 ```bash
 flutter analyze
-flutter test           # 33 unit + widget tests
+flutter test           # unit + widget tests
 ```
 
 ### Health data on emulators
@@ -117,7 +127,7 @@ flutter test           # 33 unit + widget tests
 
 ## 4. Testing provider OAuth and webhooks locally
 
-Strava, Withings and Google redirect to `PUBLIC_BASE_URL`, and the webhooks must reach your machine, so you need a public HTTPS URL. Use a tunnel:
+Strava, Withings and Google redirect to `PUBLIC_BASE_URL`, Apple posts the Android sign-in result and its notifications there, and the webhooks must reach your machine, so you need a public HTTPS URL. Use a tunnel:
 
 ```bash
 cloudflared tunnel --url http://localhost:8080      # or: ngrok http 8080
@@ -152,7 +162,11 @@ SELECT name, state, count(*) FROM pgboss.job GROUP BY 1,2;   -- background jobs
 | Symptom | Fix |
 |---|---|
 | `Invalid server configuration: TOKEN_ENCRYPTION_KEY must be 32 bytes` | Generate with `openssl rand -base64 32` (not 48). |
-| Sign-in fails with `Invalid ID token: unexpected "aud" claim value` | The client ID used by the app is missing from `GOOGLE_CLIENT_IDS` / `MICROSOFT_CLIENT_ID`. |
+| Sign-in fails with `Invalid ID token: unexpected "aud" claim value` | The client ID used by the app is missing from `GOOGLE_CLIENT_IDS` / `MICROSOFT_CLIENT_ID`. For Apple (audience mismatch): on iOS the app's bundle ID must be in `APPLE_CLIENT_IDS`; on Android the app's `APPLE_SERVICES_ID` must equal the server's. |
+| Apple sign-in returns `503 provider_not_configured` | Both `APPLE_CLIENT_IDS` and `APPLE_SERVICES_ID` are empty on the server. |
+| Apple sign-in returns `401 Apple ID token nonce does not match` (or `400 nonce is required for Sign in with Apple`) | The request's `nonce` must be the **raw** value whose lowercase hex SHA-256 the app gave Apple in the same attempt. A client that gives Apple the raw nonce instead of its hash, sends a nonce from another attempt, or is an old build that sends no nonce fails this check. |
+| Server log: `Apple authorization code exchange failed` or `Apple token revocation failed`, with `invalid_client` | The client secret was rejected: wrong `APPLE_TEAM_ID` or `APPLE_KEY_ID`, a key without Sign in with Apple or tied to another primary App ID, or a mangled `APPLE_PRIVATE_KEY` (check the `\n` line breaks). Sign-in still succeeds, but the Apple token can't be revoked later. |
+| Server log: `Apple authorization code exchange failed` with `invalid_grant` | The code was already used or expired (codes are single-use and short-lived), or, for Android, the Services ID's return URL ≠ `${PUBLIC_BASE_URL}/v1/auth/apple/callback`. |
 | Google Sign-In on Android returns no ID token | `GOOGLE_SERVER_CLIENT_ID` must be the **Web** client ID, and an **Android** client with your debug SHA-1 must exist in the same Google Cloud project. |
 | App can't reach the server from the Android emulator | Use `http://10.0.2.2:8080`, not `localhost`. |
 | `appRedirectUri is not in the server allow-list` | Add the app's callback (`wholehealth://integrations/callback`) to `APP_REDIRECT_URIS`. |

@@ -12,11 +12,15 @@ import {
   validatorCompiler,
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
+import { createRemoteJWKSet, type JWTVerifyGetKey } from 'jose';
 import { sql } from 'kysely';
 import type { Config } from './config.js';
 import type { DB } from './db/database.js';
 import { AuditLog } from './audit/audit-log.js';
-import { OidcIdTokenVerifier, type IdTokenVerifier } from './auth/id-token-verifier.js';
+import { AppleAuthClient, appleAudiences } from './auth/apple-client.js';
+import { AppleNotificationHandler } from './auth/apple-notifications.js';
+import { AppleTokenService } from './auth/apple-tokens.js';
+import { APPLE_JWKS_URL, OidcIdTokenVerifier, type IdTokenVerifier } from './auth/id-token-verifier.js';
 import { TokenService } from './auth/token-service.js';
 import { DeviceService } from './devices/device-service.js';
 import { HealthService } from './health/health-service.js';
@@ -41,6 +45,8 @@ export interface AppServices {
   db: DB;
   tokens: TokenService;
   idTokens: IdTokenVerifier;
+  appleTokens: AppleTokenService;
+  appleNotifications: AppleNotificationHandler;
   users: UserService;
   health: HealthService;
   workouts: WorkoutService;
@@ -55,6 +61,8 @@ export interface BuildAppOptions {
   db: DB;
   jobs?: JobQueue;
   idTokenVerifier?: IdTokenVerifier;
+  /** Overridable for tests; defaults to Apple's published JWKS (ID tokens and notifications). */
+  appleJwks?: JWTVerifyGetKey;
   providers?: ProviderRegistry;
   fetch?: FetchFn;
   now?: () => Date;
@@ -78,7 +86,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         ? false
         : {
             level: config.LOG_LEVEL,
-            redact: ['req.headers.authorization', 'req.body.idToken', 'req.body.refreshToken'],
+            redact: [
+              'req.headers.authorization',
+              'req.body.idToken',
+              'req.body.refreshToken',
+              'req.body.authorizationCode',
+              'req.body.id_token',
+              'req.body.code',
+            ],
             ...(config.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty' } } : {}),
           },
     trustProxy: config.TRUST_PROXY,
@@ -92,6 +107,44 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const jobs = options.jobs ?? new InMemoryJobQueue();
   const health = new HealthService(db);
   const workouts = new WorkoutService(db);
+  const cipher = new TokenCipher(config.TOKEN_ENCRYPTION_KEY);
+  const users = new UserService(db);
+  const tokens = new TokenService(db, {
+    jwtSecret: config.JWT_SECRET,
+    issuer: config.PUBLIC_BASE_URL,
+    accessTokenTtlSeconds: config.ACCESS_TOKEN_TTL_SECONDS,
+    refreshTokenTtlDays: config.REFRESH_TOKEN_TTL_DAYS,
+    now: options.now,
+  });
+  const integrations = new IntegrationService({
+    config,
+    db,
+    providers: options.providers ?? createProviderRegistry(config, options.fetch),
+    cipher,
+    jobs,
+    health,
+    workouts,
+    audit,
+    logger: app.log,
+    now: options.now,
+  });
+  const appleJwks = options.appleJwks ?? createRemoteJWKSet(new URL(APPLE_JWKS_URL));
+  const appleTokens = new AppleTokenService({
+    client: new AppleAuthClient(
+      {
+        teamId: config.APPLE_TEAM_ID,
+        keyId: config.APPLE_KEY_ID,
+        privateKey: config.APPLE_PRIVATE_KEY,
+        servicesId: config.APPLE_SERVICES_ID,
+        redirectUri: new URL('/v1/auth/apple/callback', config.PUBLIC_BASE_URL).toString(),
+        now: options.now,
+      },
+      options.fetch,
+    ),
+    users,
+    cipher,
+    logger: app.log,
+  });
   const services: AppServices = {
     config,
     db,
@@ -99,33 +152,29 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     jobs,
     health,
     workouts,
+    users,
+    tokens,
+    integrations,
+    appleTokens,
     devices: new DeviceService(db),
-    users: new UserService(db),
-    tokens: new TokenService(db, {
-      jwtSecret: config.JWT_SECRET,
-      issuer: config.PUBLIC_BASE_URL,
-      accessTokenTtlSeconds: config.ACCESS_TOKEN_TTL_SECONDS,
-      refreshTokenTtlDays: config.REFRESH_TOKEN_TTL_DAYS,
-      now: options.now,
-    }),
     idTokens:
       options.idTokenVerifier ??
       new OidcIdTokenVerifier({
         googleClientIds: config.GOOGLE_CLIENT_IDS,
         microsoftClientId: config.MICROSOFT_CLIENT_ID,
         microsoftAllowedTenants: config.MICROSOFT_ALLOWED_TENANTS,
+        appleClientIds: appleAudiences(config),
+        appleJwks,
       }),
-    integrations: new IntegrationService({
-      config,
-      db,
-      providers: options.providers ?? createProviderRegistry(config, options.fetch),
-      cipher: new TokenCipher(config.TOKEN_ENCRYPTION_KEY),
-      jobs,
-      health,
-      workouts,
+    appleNotifications: new AppleNotificationHandler({
+      jwks: appleJwks,
+      audiences: appleAudiences(config),
+      users,
+      tokens,
+      appleTokens,
       audit,
+      integrations,
       logger: app.log,
-      now: options.now,
     }),
   };
   app.decorate('services', services);

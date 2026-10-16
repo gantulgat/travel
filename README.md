@@ -2,7 +2,7 @@
 
 A Flutter app (iOS + Android) and a self-hosted API server that bring **all of a person's health data into one place**: activity, workouts, heart, sleep, body composition, vitals and nutrition, from every phone, watch, scale and fitness service they use.
 
-* **Sign in with Google or Microsoft** (OpenID Connect; Entra ID work, school and personal accounts).
+* **Sign in with Google, Microsoft or Apple** (OpenID Connect; Entra ID work, school and personal accounts; Sign in with Apple natively on iPhone and through Apple's web flow on Android).
 * **Reads data on the phone** from **Apple Health** (iPhone) and **Health Connect** (Android). Samsung Health, Google Fit, Fitbit, Garmin, Oura, Withings, Renpho and most other apps already write into these stores.
 * **Connects cloud accounts on the server**: **Strava**, **Withings** (smart scales, BP monitors, sleep mats), and **Fitbit / Pixel Watch via the Google Health API**. They keep syncing even when the phone is off.
 * **Bluetooth smart scales** that use the standard Weight Scale and Body Composition profiles can be read directly from the app.
@@ -21,7 +21,7 @@ flowchart LR
     W[Background worker]
     DB[(PostgreSQL / TimescaleDB)]
   end
-  IdP[Google / Microsoft SSO]
+  IdP[Google / Microsoft / Apple sign-in]
   Strava[Strava API]
   Withings[Withings API]
   GH[Google Health API<br/>Fitbit · Pixel Watch]
@@ -33,6 +33,7 @@ flowchart LR
   W --> DB
   W -- OAuth 2.0 --> Strava & Withings & GH
   Strava & Withings -- webhooks --> API
+  IdP -. Apple account notifications .-> API
 ```
 
 ## Repository layout
@@ -52,7 +53,7 @@ flowchart LR
 |---|---|
 | [Server requirements](docs/SERVER_REQUIREMENTS.md) | size and buy the infrastructure for the main data store (CPU, RAM, storage per user, network, compliance). |
 | [Local development](docs/LOCAL_DEVELOPMENT.md) | run the server and app on your machine in ~15 minutes. |
-| [Sign-in setup (Google & Microsoft)](docs/AUTH_SETUP.md) | create the OAuth clients / app registrations SSO needs. |
+| [Sign-in setup (Google, Microsoft & Apple)](docs/AUTH_SETUP.md) | create the OAuth clients, app registrations and Apple identifiers and key that sign-in needs. |
 | [Integrations](docs/INTEGRATIONS.md) | enable Apple Health, Health Connect, Samsung Health, Google Fit, Strava, Withings, Fitbit/Google Health and Bluetooth scales. |
 | [Mobile app](docs/MOBILE_APP.md) | configure, build, sign and publish the iOS and Android apps. |
 | [Deployment](docs/DEPLOYMENT.md) | run in production: Docker Compose, TLS, migrations, backups, monitoring, scaling. |
@@ -73,7 +74,7 @@ cd server
 cp .env.example .env
 #   set DATABASE_URL=postgres://wholehealth:wholehealth@localhost:5432/wholehealth
 #   set JWT_SECRET=$(openssl rand -base64 48) and TOKEN_ENCRYPTION_KEY=$(openssl rand -base64 32)
-#   set GOOGLE_CLIENT_IDS / MICROSOFT_CLIENT_ID (docs/AUTH_SETUP.md)
+#   set GOOGLE_CLIENT_IDS / MICROSOFT_CLIENT_ID / APPLE_CLIENT_IDS (docs/AUTH_SETUP.md)
 npm ci
 npm run dev            # http://localhost:8080 , Swagger UI at http://localhost:8080/docs
 npm run dev:worker     # second terminal: integration syncs + schedules
@@ -87,9 +88,9 @@ flutter run --dart-define-from-file=config/dev.json
 
 ## What is verified, and what is not
 
-* **Server**: 50 automated tests run against a real PostgreSQL database. They cover SSO token verification (Google and Microsoft), refresh-token rotation and reuse detection, ingestion and de-duplication, daily summaries across time zones, OAuth connect flows, token refresh, webhooks and data mapping for Strava, Withings and the Google Health API (provider HTTP is mocked), and account export and deletion. Typecheck, lint and format checks are clean, and the server process plus pg-boss scheduler were smoke-tested.
-* **App**: `flutter analyze` is clean, and 33 unit and widget tests pass. They cover health-data mapping, the Bluetooth scale protocol parser, the API client's token refresh, the sync service, and a sign-in → dashboard flow.
-* **Not run here**: native Android and iOS builds, real device sync, and live calls to Strava, Withings and Google. These need the Android SDK or Xcode and real developer credentials. The CI workflow includes an Android build job. Follow [MOBILE_APP.md](docs/MOBILE_APP.md) for the first device run.
+* **Server**: the automated test suite runs against a real PostgreSQL database. It covers SSO token verification (Google, Microsoft and Apple, including the Apple nonce), refresh-token rotation and reuse detection, ingestion and de-duplication, daily summaries across time zones, OAuth connect flows, token refresh, webhooks and data mapping for Strava, Withings and the Google Health API (provider HTTP is mocked), Sign in with Apple's code exchange, token revocation, server-to-server notifications and Android callback (Apple's endpoints are faked and its keys generated locally), and account export and deletion. Typecheck, lint and format checks are clean, and the server process plus pg-boss scheduler were smoke-tested.
+* **App**: `flutter analyze` is clean, and the unit and widget test suite passes. It covers health-data mapping, the Bluetooth scale protocol parser, the API client's token refresh, the sync service, the Apple nonce and sign-in request, and a sign-in → dashboard flow.
+* **Not run here**: native Android and iOS builds, real device sync, and live calls to Strava, Withings, Google and Apple (including a real Sign in with Apple). These need the Android SDK or Xcode and real developer credentials. The CI workflow includes an Android build job. Follow [MOBILE_APP.md](docs/MOBILE_APP.md) for the first device run.
 
 ## Important platform notes (October 2026)
 

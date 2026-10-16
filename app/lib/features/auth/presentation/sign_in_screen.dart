@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import '../../../core/providers.dart';
 import '../application/auth_controller.dart';
@@ -15,6 +17,12 @@ class SignInScreen extends ConsumerWidget {
     final config = ref.watch(appConfigProvider);
     final controller = ref.read(authControllerProvider.notifier);
     final theme = Theme.of(context);
+    // Apple's guidelines want its button at least as prominent as the others on iOS.
+    final appleFirst = defaultTargetPlatform == TargetPlatform.iOS;
+    final apple = _AppleButton(
+      busy: auth.busyProvider == IdentityProvider.apple,
+      onPressed: auth.busy ? null : () => controller.signIn(IdentityProvider.apple),
+    );
 
     ref.listen(authControllerProvider.select((s) => s.error), (_, error) {
       if (error == null) return;
@@ -44,6 +52,7 @@ class SignInScreen extends ConsumerWidget {
                     style: theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 40),
+                  if (config.appleAvailable && appleFirst) ...[apple, const SizedBox(height: 12)],
                   _ProviderButton(
                     key: const Key('google-sign-in'),
                     label: 'Continue with Google',
@@ -63,6 +72,7 @@ class SignInScreen extends ConsumerWidget {
                         ? null
                         : () => controller.signIn(IdentityProvider.microsoft),
                   ),
+                  if (config.appleAvailable && !appleFirst) ...[const SizedBox(height: 12), apple],
                   if (!config.googleConfigured || !config.microsoftConfigured) ...[
                     const SizedBox(height: 12),
                     Text(
@@ -111,6 +121,50 @@ class _ProviderButton extends StatelessWidget {
           ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
           : Icon(icon, size: 28),
       label: Text(label),
+    );
+  }
+}
+
+/// Apple's own button: its guidelines require the official logo and black/white styling. The plugin
+/// has no busy state and its disabled colours hide the label, so it is dimmed and blocked here instead.
+class _AppleButton extends StatelessWidget {
+  const _AppleButton({required this.busy, required this.onPressed});
+
+  final bool busy;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final enabled = onPressed != null;
+    return IgnorePointer(
+      ignoring: !enabled,
+      child: Opacity(
+        opacity: enabled ? 1 : 0.38,
+        child: Stack(
+          alignment: AlignmentDirectional.centerStart,
+          children: [
+            SignInWithAppleButton(
+              key: const Key('apple-sign-in'),
+              text: 'Continue with Apple',
+              height: 52,
+              style: dark ? SignInWithAppleButtonStyle.white : SignInWithAppleButtonStyle.black,
+              // Stadium, like the Material 3 buttons next to it.
+              borderRadius: const BorderRadius.all(Radius.circular(26)),
+              onPressed: () => onPressed?.call(),
+            ),
+            if (busy)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(start: 20),
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: dark ? Colors.black : Colors.white),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }

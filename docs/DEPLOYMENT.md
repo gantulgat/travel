@@ -30,6 +30,12 @@ JWT_SECRET=<openssl rand -base64 48>
 TOKEN_ENCRYPTION_KEY=<openssl rand -base64 32>
 GOOGLE_CLIENT_IDS=<web client id>,<ios client id>
 MICROSOFT_CLIENT_ID=<entra app id>
+# Sign in with Apple (docs/AUTH_SETUP.md): bundle ID, optional Services ID, and the key
+APPLE_CLIENT_IDS=com.example.wholehealth
+APPLE_SERVICES_ID=com.example.wholehealth.signin
+APPLE_TEAM_ID=<team id>
+APPLE_KEY_ID=<key id>
+APPLE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----"
 APP_REDIRECT_URIS=wholehealth://integrations/callback
 ENABLE_API_DOCS=false          # optional: hide Swagger UI in production
 # Strava / Withings / Google Health credentials as needed (docs/INTEGRATIONS.md)
@@ -44,7 +50,7 @@ export POSTGRES_PASSWORD=$(openssl rand -hex 24)   # store this in your password
 export BACKUP_DIR=/var/backups/wholehealth          # optional, default ./backups
 ```
 
-> **Keep `TOKEN_ENCRYPTION_KEY` safe.** If it is lost, stored Strava/Withings/Google tokens can't be decrypted and every user must reconnect those integrations. If it leaks, rotate it: deploy a new key, then users reconnect. Health data itself is unaffected.
+> **Keep `TOKEN_ENCRYPTION_KEY` safe.** If it is lost, stored Strava/Withings/Google tokens can't be decrypted and every user must reconnect those integrations. Stored Apple refresh tokens can't be revoked either until each user signs in with Apple again. If it leaks, rotate it: deploy a new key, then users reconnect. Health data itself is unaffected.
 
 ## 3. Start
 
@@ -63,7 +69,7 @@ curl https://api.example.com/healthz    # {"status":"ok"}
 curl https://api.example.com/readyz     # {"status":"ready"}  (checks the database)
 ```
 
-Then configure the providers' callback URLs and the Strava webhook ([INTEGRATIONS.md](INTEGRATIONS.md)), and build the mobile app with `API_BASE_URL=https://api.example.com` ([MOBILE_APP.md](MOBILE_APP.md)).
+Then configure the providers' callback URLs and the Strava webhook ([INTEGRATIONS.md](INTEGRATIONS.md)), the Sign in with Apple notification endpoint and Services ID return URL ([AUTH_SETUP.md](AUTH_SETUP.md#apple-sign-in-with-apple)), and build the mobile app with `API_BASE_URL=https://api.example.com` ([MOBILE_APP.md](MOBILE_APP.md)).
 
 ## 4. Upgrades
 

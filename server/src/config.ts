@@ -60,6 +60,23 @@ const envSchema = z.object({
   /** Restrict Microsoft sign-in to these tenant IDs. Empty = any tenant + personal accounts. */
   MICROSOFT_ALLOWED_TENANTS: csv,
 
+  /** iOS bundle IDs whose Sign in with Apple ID tokens are accepted (native flow). */
+  APPLE_CLIENT_IDS: csv,
+  /** Services ID used for the web flow on Android; also accepted as an ID token audience. */
+  APPLE_SERVICES_ID: optionalString,
+  /** Team ID plus a Sign in with Apple key, used to sign client secrets for the code exchange and revocation. */
+  APPLE_TEAM_ID: optionalString,
+  APPLE_KEY_ID: optionalString,
+  /** PKCS#8 PEM (.p8 contents). Literal "\n" sequences are turned into newlines so it fits on one line. */
+  APPLE_PRIVATE_KEY: optionalString.transform((value) => value?.replace(/\\n/g, '\n')),
+  /** Android application ID that the web-flow callback hands the result back to. */
+  APPLE_ANDROID_PACKAGE: optionalString
+    .transform((value) => value ?? 'com.example.wholehealth')
+    .refine(
+      (value) => /^[A-Za-z]\w*(\.[A-Za-z]\w*)+$/.test(value),
+      'APPLE_ANDROID_PACKAGE must be an Android application ID',
+    ),
+
   /** Deep links the server may redirect to after a provider OAuth flow completes. */
   APP_REDIRECT_URIS: csv.transform((uris) =>
     uris.length > 0 ? uris : ['wholehealth://integrations/callback'],

@@ -2,7 +2,7 @@
 
 Node.js 22 + Fastify 5 + PostgreSQL (TimescaleDB optional). It provides:
 
-- Google / Microsoft SSO (OIDC ID-token verification), JWT access tokens and rotating refresh tokens
+- Google / Microsoft / Apple SSO (OIDC ID-token verification), JWT access tokens and rotating refresh tokens
 - Health data storage with de-duplication and daily summaries in the user's time zone
 - Strava, Withings and Google Health API (Fitbit / Pixel) integrations, with webhooks and a background worker (pg-boss)
 - GDPR export and account deletion, plus an audit log

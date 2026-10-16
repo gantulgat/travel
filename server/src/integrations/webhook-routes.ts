@@ -1,14 +1,16 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { z } from 'zod';
+import { requestContext } from '../app.js';
 import { JOBS } from '../jobs/job-queue.js';
 
 /**
  * Inbound provider webhooks. Neither Strava nor Withings sign their payloads, so
  * a webhook never carries data we trust: it only tells us to re-fetch from the
- * provider's API using the stored, user-authorized token.
+ * provider's API using the stored, user-authorized token. Apple's sign-in
+ * notifications are the exception: they are JWTs verified against Apple's JWKS.
  */
 export const webhookRoutes: FastifyPluginAsyncZod = async (app) => {
-  const { integrations, jobs, config } = app.services;
+  const { integrations, appleNotifications, jobs, config } = app.services;
   // Providers deliver from a small set of IPs, so allow far more than the per-user default.
   const webhookRateLimit = { rateLimit: { max: 5000, timeWindow: '1 minute' } };
 
@@ -82,6 +84,20 @@ export const webhookRoutes: FastifyPluginAsyncZod = async (app) => {
     },
     async (request) => {
       await integrations.handleWithingsNotification(request.body.userid);
+      return { received: true };
+    },
+  );
+
+  // Sign in with Apple server-to-server notifications (consent revoked, account deleted,
+  // email forwarding changes). Register https://<api>/webhooks/apple in the Apple Developer portal.
+  app.post(
+    '/apple',
+    {
+      config: webhookRateLimit,
+      schema: { hide: true, body: z.object({ payload: z.string().min(1).max(16_384) }) },
+    },
+    async (request) => {
+      await appleNotifications.handle(request.body.payload, requestContext(request));
       return { received: true };
     },
   );

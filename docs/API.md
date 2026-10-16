@@ -19,10 +19,36 @@ Common codes: `unauthorized` (401), `refresh_token_rotated` (401, retry with the
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
-| POST | `/v1/auth/sign-in` | `{ provider: "google" \| "microsoft", idToken }` | Creates the account on first sign-in. Returns `{ accessToken, refreshToken, tokenType, expiresIn, user, isNewUser }`. |
+| POST | `/v1/auth/sign-in` | `{ provider: "google" \| "microsoft" \| "apple", idToken, nonce?, authorizationCode?, fullName? }` | Creates the account on first sign-in. Returns `{ accessToken, refreshToken, tokenType, expiresIn, user, isNewUser }`. |
 | POST | `/v1/auth/refresh` | `{ refreshToken }` | Rotates the refresh token. Store both new tokens. |
 | POST | `/v1/auth/sign-out` | `{ refreshToken }` | Revokes the session family. 204. |
-| POST | `/v1/auth/link` 🔒 | `{ provider, idToken }` | Adds another sign-in method. 409 if it belongs to another account. |
+| POST | `/v1/auth/link` 🔒 | same body as `sign-in` | Adds another sign-in method. 409 if it belongs to another account. 204. |
+| POST | `/v1/auth/apple/callback` | form (`application/x-www-form-urlencoded`) | Sign in with Apple return URL for the Android web flow (public). Answers `303` to the app; see below. |
+| GET | `/v1/auth/apple/callback` | query parameters | Same as the POST, for a result delivered as query parameters. |
+
+Sign-in and link body fields:
+
+| Field | Type | Notes |
+|---|---|---|
+| `provider` | `"google"` \| `"microsoft"` \| `"apple"` | |
+| `idToken` | string (≥ 20 chars) | OpenID Connect ID token from the provider. Its audience must be one of the server's client IDs (`GOOGLE_CLIENT_IDS`, `MICROSOFT_CLIENT_ID`, `APPLE_CLIENT_IDS` / `APPLE_SERVICES_ID`). |
+| `nonce` | string (≤ 256) | **Required for Apple** (400 without it): the raw nonce whose lowercase hex SHA-256 the app passed to Apple. The token's `nonce` claim must equal that hash, otherwise 401. |
+| `authorizationCode` | string (≤ 2048) | Apple only, optional. One-time code the server redeems for an Apple refresh token so it can revoke it later. A failed exchange never fails the request. |
+| `fullName` | `{ givenName?: string \| null, familyName?: string \| null }` (each ≤ 100) | Apple only, optional. Apple shares the name only on the first authorization; it becomes the display name of a new account, or fills in an empty one. |
+
+`nonce`, `authorizationCode` and `fullName` are ignored for Google and Microsoft. Example Apple sign-in:
+
+```json
+{
+  "provider": "apple",
+  "idToken": "eyJraWQiOiJXNldjT0tCIiwiYWxnIjoiUlMyNTYifQ…",
+  "nonce": "oF3x0n7Qm2yP5Zr8T1aVbKc4dEgHiJkLmNoPqRsTuVw",
+  "authorizationCode": "c1a2b3…",
+  "fullName": { "givenName": "Ada", "familyName": "Lovelace" }
+}
+```
+
+**Apple callback (Android).** Apple form-posts the web-flow result to `/v1/auth/apple/callback`, the return URL registered for the Services ID. The server signs nobody in here. It answers `303` with `Location: intent://callback?<fields>#Intent;package=<APPLE_ANDROID_PACKAGE>;scheme=signinwithapple;end`, where `<fields>` are only `code`, `id_token`, `state`, `user` and `error` (whichever are present), URL-encoded. The app then calls `POST /v1/auth/sign-in` with the ID token and its nonce. Details in [AUTH_SETUP.md](AUTH_SETUP.md#2-services-id-android-only).
 
 ## Account
 
@@ -30,9 +56,9 @@ Common codes: `unauthorized` (401), `refresh_token_rotated` (401, retry with the
 |---|---|---|
 | GET | `/v1/me` 🔒 | Profile, preferences, linked identities |
 | PATCH | `/v1/me` 🔒 | `{ displayName?, preferences?: { timezone?, units?: "metric" \| "imperial", sourcePriority?: { [metricOrCategory]: string[] } } }` |
-| DELETE | `/v1/me/identities/{id}` 🔒 | Unlink a sign-in method (not the last one) |
+| DELETE | `/v1/me/identities/{id}` 🔒 | Unlink a sign-in method (not the last one). For Apple, also revokes the stored Apple token (best effort). |
 | GET | `/v1/me/export` 🔒 | All data as NDJSON: lines `{ kind: profile \| device \| integration \| workout \| sample, data }` |
-| DELETE | `/v1/me` 🔒 | `{ "confirm": "DELETE" }`. Disconnects integrations and erases everything. 204. |
+| DELETE | `/v1/me` 🔒 | `{ "confirm": "DELETE" }`. Disconnects integrations, revokes Apple sign-in tokens (best effort) and erases everything. 204. |
 
 ## Health data
 
@@ -111,6 +137,9 @@ Providers: `strava`, `withings`, `google_health`.
 | GET | `/webhooks/strava` | Subscription handshake (`hub.challenge` / `hub.verify_token`) |
 | POST | `/webhooks/strava` | Activity create/update/delete and deauthorization events |
 | HEAD/GET/POST | `/webhooks/withings` | URL validation and notifications (`userid`, `appli`, form-encoded) |
+| POST | `/webhooks/apple` | Sign in with Apple server-to-server notifications: `{ "payload": "<JWT>" }` |
+
+`/webhooks/apple` is the only signed webhook. `payload` must be a JWT signed with Apple's keys (RS256, issuer `https://appleid.apple.com`, audience one of the Apple client IDs); its `events` claim (an object or a JSON-encoded string) carries `type` and `sub`. A valid notification returns `200 { "received": true }`, including for users the server doesn't know. Anything else returns `400` and changes nothing. Event handling (`consent-revoked`, `account-deleted`, `email-enabled`, `email-disabled`) is described in [AUTH_SETUP.md](AUTH_SETUP.md#server-to-server-notifications).
 
 ## Operations
 

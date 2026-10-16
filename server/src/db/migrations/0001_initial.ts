@@ -67,7 +67,7 @@ export async function up(db: Kysely<any>): Promise<void> {
   await db.schema.createIndex('devices_user_id_idx').on('devices').column('user_id').execute();
 
   // Time-series table. The primary key and unique key both include start_time
-  // so the table can be converted into a TimescaleDB hypertable (see 0002).
+  // so the table can be converted into a TimescaleDB hypertable (see ensureTimescale in migrator.ts).
   await sql`
     CREATE TABLE health_samples (
       id bigint GENERATED ALWAYS AS IDENTITY,

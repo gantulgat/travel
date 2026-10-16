@@ -13,12 +13,12 @@ class AuthRepository {
 
   Future<bool> hasSession() async => await _tokens.read() != null;
 
-  /// Signs in (or signs up) with Google/Microsoft. Returns true for a brand-new account.
+  /// Signs in (or signs up) with Google/Microsoft/Apple. Returns true for a brand-new account.
   Future<bool> signIn(IdentityProvider provider) async {
-    final idToken = await _sso.obtainIdToken(provider);
+    final credential = await _sso.obtainCredential(provider);
     final json = await _api.post<Map<String, dynamic>>(
       '/v1/auth/sign-in',
-      data: {'provider': provider.name, 'idToken': idToken},
+      data: credential.toRequestBody(provider),
       authenticated: false,
     );
     await _tokens.write(AuthTokens.fromResponse(json));
@@ -27,8 +27,8 @@ class AuthRepository {
 
   /// Adds another sign-in method to the current account.
   Future<void> link(IdentityProvider provider) async {
-    final idToken = await _sso.obtainIdToken(provider);
-    await _api.post<void>('/v1/auth/link', data: {'provider': provider.name, 'idToken': idToken});
+    final credential = await _sso.obtainCredential(provider);
+    await _api.post<void>('/v1/auth/link', data: credential.toRequestBody(provider));
   }
 
   Future<void> signOut() async {

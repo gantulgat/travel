@@ -10,7 +10,7 @@ class PrivacyScreen extends StatelessWidget {
       'What we collect',
       'Health data you choose to share from Apple Health, Health Connect, connected accounts (Strava, Withings, '
           'Fitbit/Google Health) and Bluetooth scales: activity, workouts, heart rate, sleep, body measurements, '
-          'vitals and nutrition. We also store your name and email from your Google or Microsoft sign-in.',
+          'vitals and nutrition. We also store your name and email from your Google, Microsoft or Apple sign-in.',
     ),
     (
       'How we use it',

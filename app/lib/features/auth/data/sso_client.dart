@@ -2,10 +2,20 @@ import 'dart:io';
 
 import 'package:flutter_appauth/flutter_appauth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
 import '../../../core/config/app_config.dart';
+import 'apple_nonce.dart';
 
-enum IdentityProvider { google, microsoft }
+enum IdentityProvider {
+  google('Google'),
+  microsoft('Microsoft'),
+  apple('Apple');
+
+  const IdentityProvider(this.label);
+
+  final String label;
+}
 
 class SsoCancelledException implements Exception {
   const SsoCancelledException();
@@ -20,10 +30,36 @@ class SsoException implements Exception {
   String toString() => message;
 }
 
-/// Obtains an OpenID Connect ID token from Google or Microsoft. The server
+/// What a provider handed back, in the shape `/v1/auth/sign-in` and `/v1/auth/link` expect.
+class SsoCredential {
+  const SsoCredential({required this.idToken, this.nonce, this.authorizationCode, this.givenName, this.familyName});
+
+  final String idToken;
+
+  /// Apple only: the raw nonce whose SHA-256 is in the ID token.
+  final String? nonce;
+
+  /// Apple only: lets the server obtain a refresh token, which it needs to revoke the
+  /// authorization when the account is deleted.
+  final String? authorizationCode;
+
+  /// Apple only shares the user's name on the first authorization, and never in the ID token.
+  final String? givenName;
+  final String? familyName;
+
+  Map<String, Object?> toRequestBody(IdentityProvider provider) => {
+    'provider': provider.name,
+    'idToken': idToken,
+    'nonce': ?nonce,
+    'authorizationCode': ?authorizationCode,
+    if (givenName != null || familyName != null) 'fullName': {'givenName': givenName, 'familyName': familyName},
+  };
+}
+
+/// Obtains an OpenID Connect ID token from Google, Microsoft or Apple. The server
 /// verifies it and issues its own session tokens.
 abstract class SsoClient {
-  Future<String> obtainIdToken(IdentityProvider provider);
+  Future<SsoCredential> obtainCredential(IdentityProvider provider);
   Future<void> signOut();
 }
 
@@ -35,9 +71,10 @@ class PlatformSsoClient implements SsoClient {
   Future<void>? _googleInit;
 
   @override
-  Future<String> obtainIdToken(IdentityProvider provider) => switch (provider) {
-    IdentityProvider.google => _google(),
-    IdentityProvider.microsoft => _microsoft(),
+  Future<SsoCredential> obtainCredential(IdentityProvider provider) async => switch (provider) {
+    IdentityProvider.google => SsoCredential(idToken: await _google()),
+    IdentityProvider.microsoft => SsoCredential(idToken: await _microsoft()),
+    IdentityProvider.apple => await _apple(),
   };
 
   Future<String> _google() async {
@@ -90,6 +127,41 @@ class PlatformSsoClient implements SsoClient {
       throw SsoException(error.platformErrorDetails.errorDescription ?? error.message ?? 'Microsoft sign-in failed.');
     }
   }
+
+  Future<SsoCredential> _apple() async {
+    if (!_config.appleAvailable) throw const SsoException('Sign in with Apple is not configured for this build.');
+    final nonce = AppleNonce.generate();
+    try {
+      final credential = await SignInWithApple.getAppleIDCredential(
+        scopes: const [AppleIDAuthorizationScopes.email, AppleIDAuthorizationScopes.fullName],
+        nonce: nonce.hashed,
+        // iOS uses the native sheet and ignores this. Android runs Apple's web flow in a Custom Tab:
+        // Apple posts the result to the server, which redirects back into the app.
+        webAuthenticationOptions: _config.appleServicesId.isEmpty
+            ? null
+            : WebAuthenticationOptions(
+                clientId: _config.appleServicesId,
+                redirectUri: Uri.parse(_config.appleRedirectUri),
+              ),
+      );
+      final idToken = credential.identityToken;
+      if (idToken == null) throw const SsoException('Apple did not return an ID token.');
+      return SsoCredential(
+        idToken: idToken,
+        nonce: nonce.raw,
+        authorizationCode: credential.authorizationCode,
+        givenName: _nonEmpty(credential.givenName),
+        familyName: _nonEmpty(credential.familyName),
+      );
+    } on SignInWithAppleAuthorizationException catch (error) {
+      if (error.code == AuthorizationErrorCode.canceled) throw const SsoCancelledException();
+      throw SsoException('Sign in with Apple failed (${error.code.name}): ${error.message}');
+    } on SignInWithAppleException catch (error) {
+      throw SsoException('Sign in with Apple failed: $error');
+    }
+  }
+
+  static String? _nonEmpty(String? value) => value == null || value.trim().isEmpty ? null : value.trim();
 
   @override
   Future<void> signOut() async {

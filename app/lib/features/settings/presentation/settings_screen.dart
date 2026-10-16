@@ -79,7 +79,7 @@ class _SettingsBody extends ConsumerWidget {
       try {
         await ref.read(authRepositoryProvider).link(provider);
         ref.invalidate(profileProvider);
-        if (context.mounted) _toast(context, '${provider == IdentityProvider.google ? 'Google' : 'Microsoft'} linked');
+        if (context.mounted) _toast(context, '${provider.label} linked');
       } on SsoCancelledException {
         return;
       } catch (error) {
@@ -183,8 +183,13 @@ class _SettingsBody extends ConsumerWidget {
         const _Header('Sign-in methods'),
         for (final identity in user.identities)
           ListTile(
-            leading: Icon(identity.provider == 'google' ? Icons.g_mobiledata : Icons.window),
-            title: Text(identity.provider == 'google' ? 'Google' : 'Microsoft'),
+            leading: Icon(switch (identity.provider) {
+              'google' => Icons.g_mobiledata,
+              'microsoft' => Icons.window,
+              'apple' => Icons.apple,
+              _ => Icons.login,
+            }),
+            title: Text(IdentityProvider.values.asNameMap()[identity.provider]?.label ?? identity.provider),
             subtitle: Text(identity.email ?? ''),
             trailing: user.identities.length > 1
                 ? TextButton(onPressed: () => unlink(identity), child: const Text('Remove'))
@@ -201,6 +206,12 @@ class _SettingsBody extends ConsumerWidget {
             leading: const Icon(Icons.add),
             title: const Text('Link Microsoft account'),
             onTap: () => link(IdentityProvider.microsoft),
+          ),
+        if (!linked.contains('apple') && config.appleAvailable)
+          ListTile(
+            leading: const Icon(Icons.add),
+            title: const Text('Link Apple ID'),
+            onTap: () => link(IdentityProvider.apple),
           ),
         const _Header('Sync'),
         SwitchListTile(
