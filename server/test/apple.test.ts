@@ -30,12 +30,23 @@ let appleConfig: Record<string, string>;
 /** Requests that reached Apple's (fake) token and revocation endpoints. */
 const tokenRequests: URLSearchParams[] = [];
 const revokeRequests: { form: URLSearchParams; usersAtRevoke: number }[] = [];
+/** Requests that reached Strava's (fake) deauthorize endpoint. */
+const stravaDeauthorizations: { accessToken: string | null; usersAtRequest: number }[] = [];
 let tokenResponse: () => Response | Promise<Response>;
 let revokeResponse: () => Response;
+let stravaDeauthorizeResponse: () => Response;
 
 async function countUsers(): Promise<number> {
   const row = await ctx.db
     .selectFrom('users')
+    .select((eb) => eb.fn.countAll().as('n'))
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}
+
+async function countConnections(): Promise<number> {
+  const row = await ctx.db
+    .selectFrom('integration_connections')
     .select((eb) => eb.fn.countAll().as('n'))
     .executeTakeFirstOrThrow();
   return Number(row.n);
@@ -51,6 +62,22 @@ const appleFetch = fakeFetch([
     if (url.href === 'https://appleid.apple.com/auth/revoke') {
       revokeRequests.push({ form, usersAtRevoke: await countUsers() });
       return revokeResponse();
+    }
+    // Strava, to check that account erasure also disconnects integrations.
+    if (url.href === 'https://www.strava.com/oauth/token') {
+      return json({
+        access_token: 'strava-at',
+        refresh_token: 'strava-rt',
+        expires_at: 4_000_000_000,
+        athlete: { id: 4242 },
+      });
+    }
+    if (url.href === 'https://www.strava.com/oauth/deauthorize') {
+      stravaDeauthorizations.push({
+        accessToken: form.get('access_token'),
+        usersAtRequest: await countUsers(),
+      });
+      return stravaDeauthorizeResponse();
     }
     return undefined;
   },
@@ -77,6 +104,8 @@ beforeEach(async () => {
   await truncateAll(ctx.db);
   tokenRequests.length = 0;
   revokeRequests.length = 0;
+  stravaDeauthorizations.length = 0;
+  stravaDeauthorizeResponse = () => json({});
   tokenResponse = () =>
     json({
       access_token: 'apple-access',
@@ -133,6 +162,23 @@ async function appleIdentity(sub = SUB) {
     .where('provider', '=', 'apple')
     .where('subject', '=', sub)
     .executeTakeFirst();
+}
+
+/** Connects Strava through the OAuth endpoints, as integrations.test.ts does. */
+async function connectStrava(headers: Record<string, string>) {
+  const authorize = await ctx.app.inject({
+    method: 'POST',
+    url: '/v1/integrations/strava/authorize',
+    headers,
+    payload: { appRedirectUri: 'wholehealth://integrations/callback' },
+  });
+  expect(authorize.statusCode).toBe(200);
+  const state = new URL(authorize.json().authorizeUrl).searchParams.get('state')!;
+  const callback = await ctx.app.inject({
+    method: 'GET',
+    url: `/v1/integrations/strava/callback?code=strava-code&state=${state}`,
+  });
+  expect(callback.headers.location).toContain('status=success');
 }
 
 async function auditActions() {
@@ -235,6 +281,21 @@ describe('Sign in with Apple', () => {
       },
     });
     expect(forged.statusCode).toBe(401);
+  });
+
+  it('rejects a token from another issuer or expired beyond the clock tolerance', async () => {
+    const otherIssuer = await appleSignIn({}, { iss: 'https://evil.example' });
+    expect(otherIssuer.statusCode).toBe(401);
+    expect(otherIssuer.json().error.code).toBe('unauthorized');
+    const now = Math.floor(Date.now() / 1000);
+    const expired = await appleSignIn({}, { expiresAt: now - 120 });
+    expect(expired.statusCode).toBe(401);
+    expect(await countUsers()).toBe(0);
+
+    // Within the 60 second tolerance for clock skew between Apple, the phone and us.
+    const justExpired = await appleSignIn({}, { expiresAt: now - 30 });
+    expect(justExpired.statusCode).toBe(200);
+    expect(await countUsers()).toBe(1);
   });
 
   it('uses fullName for the display name on first sign-in only', async () => {
@@ -372,6 +433,39 @@ describe('Sign in with Apple', () => {
     expect((await linkApple(other.headers)).statusCode).toBe(409);
   });
 
+  it('fills a missing display name from fullName when linking Apple', async () => {
+    const session = await signIn(ctx, 'nameless');
+    const clearName = () =>
+      ctx.app.inject({
+        method: 'PATCH',
+        url: '/v1/me',
+        headers: session.headers,
+        payload: { displayName: null },
+      });
+    const displayName = async () =>
+      (await ctx.app.inject({ method: 'GET', url: '/v1/me', headers: session.headers })).json().displayName;
+    expect((await clearName()).json().displayName).toBeNull();
+
+    const link = await linkApple(session.headers, {
+      fullName: { givenName: ' Grace ', familyName: 'Hopper' },
+    });
+    expect(link.statusCode).toBe(204);
+    expect(await displayName()).toBe('Grace Hopper');
+
+    // Linking the same Apple ID again adds no identity and never renames the user...
+    const relink = await linkApple(session.headers, {
+      fullName: { givenName: 'Someone', familyName: 'Else' },
+    });
+    expect(relink.statusCode).toBe(204);
+    expect(await displayName()).toBe('Grace Hopper');
+    // ...but, like sign-in, fills the name in once the user has none.
+    await clearName();
+    await linkApple(session.headers, { fullName: { givenName: 'Amazing', familyName: 'Grace' } });
+    expect(await displayName()).toBe('Amazing Grace');
+    const identities = await ctx.db.selectFrom('user_identities').select('provider').execute();
+    expect(identities.map((i) => i.provider).sort()).toEqual(['apple', 'google']);
+  });
+
   it('revokes the Apple token when Apple is unlinked', async () => {
     const session = await signIn(ctx, 'unlinker');
     await linkApple(session.headers, { authorizationCode: 'link-code' });
@@ -392,8 +486,43 @@ describe('Sign in with Apple', () => {
     await expectClientSecret(form, APPLE_BUNDLE_ID);
   });
 
-  it('revokes the Apple token before deleting the account', async () => {
+  it('refuses to unlink the only sign-in method and revokes nothing for other providers', async () => {
     const session = await appleSession({ authorizationCode: 'native-code' });
+    const apple = await appleIdentity();
+    expect(apple?.provider_refresh_token_enc).toMatch(/^v1\./);
+    const unlink = (identityId: string, headers = session.headers) =>
+      ctx.app.inject({ method: 'DELETE', url: `/v1/me/identities/${identityId}`, headers });
+
+    const onlyOne = await unlink(apple!.id);
+    expect(onlyOne.statusCode).toBe(400);
+    expect(onlyOne.json().error.code).toBe('bad_request');
+    // Another user cannot unlink (or get Apple to revoke) an identity that is not theirs.
+    const stranger = await signIn(ctx, 'stranger');
+    expect((await unlink(apple!.id, stranger.headers)).statusCode).toBe(404);
+    expect(revokeRequests).toHaveLength(0);
+    expect(await appleIdentity()).toEqual(apple);
+
+    const link = await ctx.app.inject({
+      method: 'POST',
+      url: '/v1/auth/link',
+      headers: session.headers,
+      payload: { provider: 'google', idToken: await ctx.idp.googleToken('apple-first') },
+    });
+    expect(link.statusCode).toBe(204);
+    const google = await ctx.db
+      .selectFrom('user_identities')
+      .select('id')
+      .where('user_id', '=', session.user.id)
+      .where('provider', '=', 'google')
+      .executeTakeFirstOrThrow();
+    expect((await unlink(google.id)).statusCode).toBe(204);
+    expect(revokeRequests).toHaveLength(0);
+    expect(await appleIdentity()).toEqual(apple);
+  });
+
+  it('revokes the Apple token and disconnects integrations before deleting the account', async () => {
+    const session = await appleSession({ authorizationCode: 'native-code' });
+    await connectStrava(session.headers);
     const deleted = await ctx.app.inject({
       method: 'DELETE',
       url: '/v1/me',
@@ -403,7 +532,9 @@ describe('Sign in with Apple', () => {
     expect(deleted.statusCode).toBe(204);
     expect(revokeRequests).toEqual([{ form: expect.any(URLSearchParams), usersAtRevoke: 1 }]);
     expect(revokeRequests[0]!.form.get('token')).toBe('apple-refresh-1');
+    expect(stravaDeauthorizations).toEqual([{ accessToken: 'strava-at', usersAtRequest: 1 }]);
     expect(await countUsers()).toBe(0);
+    expect(await countConnections()).toBe(0);
   });
 
   it('still deletes the account when Apple revocation fails', async () => {
@@ -497,6 +628,41 @@ describe('Apple server-to-server notifications', () => {
     expect(deletion).toEqual([
       { action: 'account.deleted', user_id: null, details: { reason: 'apple_account_deleted' } },
     ]);
+  });
+
+  it('account-deleted disconnects integrations before erasing the account', async () => {
+    const session = await appleSession({ authorizationCode: 'native-code' });
+    await connectStrava(session.headers);
+    expect(await countConnections()).toBe(1);
+
+    const response = await notify({ type: 'account-deleted', sub: SUB });
+    expect(response.statusCode).toBe(200);
+    expect(stravaDeauthorizations).toEqual([{ accessToken: 'strava-at', usersAtRequest: 1 }]);
+    expect(revokeRequests).toEqual([{ form: expect.any(URLSearchParams), usersAtRevoke: 1 }]);
+    expect(await countConnections()).toBe(0);
+    expect(await countUsers()).toBe(0);
+    expect((await auditActions()).map((a) => a.action)).toContain('integration.disconnected');
+  });
+
+  it('account-deleted still erases the account when an integration cannot be disconnected', async () => {
+    stravaDeauthorizeResponse = () => json({ message: 'Server Error' }, 500);
+    const session = await appleSession({ authorizationCode: 'native-code' });
+    await connectStrava(session.headers);
+    expect((await notify({ type: 'account-deleted', sub: SUB })).statusCode).toBe(200);
+    expect(stravaDeauthorizations).toHaveLength(1);
+    expect(revokeRequests).toHaveLength(1);
+    expect(await countUsers()).toBe(0);
+    expect(await countConnections()).toBe(0);
+
+    // A stored token that no longer decrypts makes the disconnect itself fail; erasure carries on.
+    const other = await appleSession({ authorizationCode: 'native-code' }, 'other.sub');
+    await connectStrava(other.headers);
+    await ctx.db.updateTable('integration_connections').set({ access_token_enc: 'v1.corrupt' }).execute();
+    expect((await notify({ type: 'account-deleted', sub: 'other.sub' })).statusCode).toBe(200);
+    expect(stravaDeauthorizations).toHaveLength(1);
+    expect(revokeRequests).toHaveLength(2);
+    expect(await countUsers()).toBe(0);
+    expect(await countConnections()).toBe(0);
   });
 
   it('email-enabled updates the identity email; email-disabled is only audited', async () => {

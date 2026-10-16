@@ -102,7 +102,7 @@ For iOS, also put your reversed iOS client ID into `ios/Flutter/AppConfig.xcconf
 
 * **iOS**: needs the **Sign in with Apple** capability (Xcode → Runner → Signing & Capabilities, with your team selected) and a real iPhone or a simulator signed in to an Apple Account (Settings app → *Sign in to your iPhone*). The token goes straight from the app to your server, so `http://localhost:8080` works in the simulator. Set `APPLE_CLIENT_IDS` to your bundle ID on the server.
 * **Android**: Apple posts the result to the Services ID's return URL, which must be public HTTPS on a domain name. Use a tunnel (section 4), register its host name and `https://<tunnel-host>/v1/auth/apple/callback` on the Services ID, and set `APPLE_SERVICES_ID` on both the server and the app. Quick tunnels get a new host name on every start, so a named tunnel or a reserved ngrok domain saves re-registering.
-* The server needs outbound access to `appleid.apple.com` to fetch Apple's signing keys. `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` are optional locally; without them sign-in works and the server only logs that it can't store or revoke Apple tokens.
+* The server needs outbound access to `appleid.apple.com` to fetch Apple's signing keys. `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY` are optional locally; without them sign-in still works, but the server skips the code exchange (it logs a warning at start-up), so it stores no Apple token to revoke later.
 
 Run:
 

@@ -78,3 +78,22 @@ describe('units & mappings', () => {
     );
   });
 });
+
+describe('log redaction', () => {
+  it('redacts credentials in query strings and leaves other URLs alone', async () => {
+    const { redactUrl } = await import('../src/lib/log-redaction.js');
+    expect(redactUrl('/v1/auth/apple/callback?code=c1&id_token=eyJ.x.y&state=s&user=%7B%7D')).toBe(
+      '/v1/auth/apple/callback?code=REDACTED&id_token=REDACTED&state=REDACTED&user=REDACTED',
+    );
+    expect(redactUrl('/v1/integrations/strava/callback?code=abc&state=xyz&scope=read')).toBe(
+      '/v1/integrations/strava/callback?code=REDACTED&state=REDACTED&scope=read',
+    );
+    expect(redactUrl('/webhooks/strava?hub.mode=subscribe&hub.verify_token=secret&hub.challenge=c')).toBe(
+      '/webhooks/strava?hub.mode=subscribe&hub.verify_token=REDACTED&hub.challenge=c',
+    );
+    expect(redactUrl('/v1/health/summary/daily?types=steps&tz=UTC')).toBe(
+      '/v1/health/summary/daily?types=steps&tz=UTC',
+    );
+    expect(redactUrl('/healthz')).toBe('/healthz');
+  });
+});

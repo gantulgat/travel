@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,8 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:whole_health/core/config/app_config.dart';
 import 'package:whole_health/features/auth/data/apple_nonce.dart';
 import 'package:whole_health/features/auth/data/sso_client.dart';
+
+import 'support/fake_apple_web_flow.dart';
 
 AppConfig _config({String appleServicesId = '', String appleRedirectUri = ''}) => AppConfig(
   apiBaseUrl: 'https://api.example.com',
@@ -100,9 +103,15 @@ void main() {
     });
   });
 
-  group('PlatformSsoClient (Apple)', () {
+  group('PlatformSsoClient (Apple, iOS native flow)', () {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    final client = PlatformSsoClient(_config(appleServicesId: 'com.example.wholehealth.signin'));
+    // iOS builds have no Services ID: the native sheet signs in with the bundle ID.
+    final client = PlatformSsoClient(_config());
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    });
 
     void respond(Future<Object?> Function(MethodCall call) handler) {
       messenger.setMockMethodCallHandler(SignInWithApple.channel, handler);
@@ -110,18 +119,18 @@ void main() {
     }
 
     test('returns the raw nonce whose hash Apple received', () async {
-      String? sentNonce;
+      Map<Object?, Object?>? request;
       respond((call) async {
-        final request = (call.arguments as List<Object?>).single! as Map<Object?, Object?>;
-        sentNonce = request['nonce'] as String?;
+        request = (call.arguments as List<Object?>).single! as Map<Object?, Object?>;
         return {'type': 'appleid', 'identityToken': 'token', 'authorizationCode': 'code', 'givenName': ' '};
       });
 
       final credential = await client.obtainCredential(IdentityProvider.apple);
 
+      expect(request!['scopes'], ['email', 'fullName']);
       expect(credential.idToken, 'token');
       expect(credential.authorizationCode, 'code');
-      expect(sentNonce, sha256Hex(credential.nonce!));
+      expect(request!['nonce'], sha256Hex(credential.nonce!));
       // Blank names (the user cleared them on Apple's sheet) are not sent.
       expect(credential.givenName, isNull);
       expect(credential.familyName, isNull);
@@ -144,12 +153,82 @@ void main() {
         throwsA(isA<SsoException>().having((e) => e.message, 'message', contains('ID token'))),
       );
     });
+  });
 
-    test('refuses on Android without a Services ID', () async {
+  group('PlatformSsoClient (Apple, Android web flow)', () {
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    });
+
+    // Apple's form_post fields as the server's callback forwards them. `user` is only sent on the
+    // first authorization.
+    Map<String, String> firstAuthorization() => {
+      'code': 'code',
+      'id_token': 'token',
+      'user': jsonEncode({
+        'name': {'firstName': 'Ada', 'lastName': 'Lovelace'},
+        'email': 'ada@privaterelay.appleid.com',
+      }),
+    };
+
+    test('runs the web flow with the Services ID and the server callback', () async {
+      final apple = FakeAppleWebFlow.install(firstAuthorization);
+
+      final credential = await PlatformSsoClient(_config(appleServicesId: 'com.example.wholehealth.signin'))
+          .obtainCredential(IdentityProvider.apple);
+
+      final request = apple.requests.single;
+      expect(request.options.clientId, 'com.example.wholehealth.signin');
+      expect(request.options.redirectUri.toString(), 'https://api.example.com/v1/auth/apple/callback');
+      expect(request.scopes, [AppleIDAuthorizationScopes.email, AppleIDAuthorizationScopes.fullName]);
+      expect(request.nonce, sha256Hex(credential.nonce!));
+      expect(credential.idToken, 'token');
+      expect(credential.authorizationCode, 'code');
+      expect(credential.givenName, 'Ada');
+      expect(credential.familyName, 'Lovelace');
+    });
+
+    test('uses APPLE_REDIRECT_URI as the return URL when set', () async {
+      final apple = FakeAppleWebFlow.install(firstAuthorization);
+
+      await PlatformSsoClient(
+        _config(
+          appleServicesId: 'com.example.wholehealth.signin',
+          appleRedirectUri: 'https://tunnel.example.com/v1/auth/apple/callback',
+        ),
+      ).obtainCredential(IdentityProvider.apple);
+
+      final options = apple.requests.single.options;
+      expect(options.clientId, 'com.example.wholehealth.signin');
+      expect(options.redirectUri.toString(), 'https://tunnel.example.com/v1/auth/apple/callback');
+    });
+
+    test('sends no name on later authorizations', () async {
+      FakeAppleWebFlow.install(() => {'code': 'code', 'id_token': 'token'});
+
+      final credential = await PlatformSsoClient(_config(appleServicesId: 'com.example.wholehealth.signin'))
+          .obtainCredential(IdentityProvider.apple);
+
+      expect(credential.toRequestBody(IdentityProvider.apple).containsKey('fullName'), isFalse);
+    });
+
+    test("maps Cancel on Apple's page to SsoCancelledException", () async {
+      FakeAppleWebFlow.install(() => {'error': 'user_cancelled_authorize'});
+      await expectLater(
+        PlatformSsoClient(_config(appleServicesId: 'com.example.wholehealth.signin'))
+            .obtainCredential(IdentityProvider.apple),
+        throwsA(isA<SsoCancelledException>()),
+      );
+    });
+
+    test('refuses without a Services ID', () async {
+      final apple = FakeAppleWebFlow.install(firstAuthorization);
       await expectLater(
         PlatformSsoClient(_config()).obtainCredential(IdentityProvider.apple),
         throwsA(isA<SsoException>()),
       );
+      expect(apple.requests, isEmpty);
     });
   });
 }

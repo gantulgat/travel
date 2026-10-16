@@ -172,7 +172,7 @@ The return URL is a relay, not a sign-in endpoint. Apple form-posts `code`, `id_
 2. **Download** `AuthKey_<Key ID>.p8`. Apple lets you download it **only once**; put it in your secret manager straight away.
 3. Note the **Key ID** (shown on the key's page) and your **Team ID** (top right of the developer account, or **Membership details**).
 
-The server uses the key to sign short-lived client secrets for Apple's token and revocation endpoints. Why it needs them is explained under [Token revocation](#token-revocation). Without the key, sign-in still works, but the server stores and revokes nothing at Apple and logs a warning instead.
+The server uses the key to sign short-lived client secrets for Apple's token and revocation endpoints. Why it needs them is explained under [Token revocation](#token-revocation). Without the key (any of `APPLE_TEAM_ID`, `APPLE_KEY_ID` or `APPLE_PRIVATE_KEY` unset), sign-in still works, but the server skips the code exchange: it stores no Apple token and so has nothing to revoke later. The server logs a warning once at start-up (`Sign in with Apple is enabled but APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY are not all set`); set all three before you release.
 
 ### 4. Configure
 
@@ -244,11 +244,11 @@ App Store Review Guideline 5.1.1(v) requires apps that let users create an accou
 1. At every Apple sign-in or link, the app also sends the one-time `authorizationCode`. The server redeems it at `https://appleid.apple.com/auth/token` with a client secret it signs itself (an ES256 JWT, valid 5 minutes, whose subject is the client ID the ID token was issued to). It stores the returned refresh token encrypted with `TOKEN_ENCRYPTION_KEY` (AES-256-GCM), together with that client ID. Codes from the Android flow are redeemed with the Services ID and the return URL.
 2. When the user deletes their account (`DELETE /v1/me`), removes Apple under Settings → Sign-in methods, or Apple sends a `consent-revoked` or `account-deleted` notification, the server calls `https://appleid.apple.com/auth/revoke` with that refresh token. The app then disappears from the user's Sign in with Apple list.
 
-Both calls are best effort: if Apple is unreachable or the key is missing or wrong, the server logs a warning and the sign-in, unlink or deletion still completes. Users who signed in before the key was configured have no stored token until their next Apple sign-in.
+Both calls are best effort: if Apple is unreachable or the key is wrong, the server logs a warning (`Apple authorization code exchange failed` or `Apple token revocation failed`) and the sign-in, unlink or deletion still completes. Without the key, step 1 is skipped (the server warns once at start-up), so step 2 has no token to revoke. (If you remove the key after tokens were stored, each revocation logs `cannot revoke Apple token: …` instead.) Users who signed in before the key was configured have no stored token until their next Apple sign-in.
 
 #### Server-to-server notifications
 
-Apple posts `{ "payload": "<JWT>" }` to `/webhooks/apple`. The server verifies the JWT against Apple's JWKS (RS256, issuer `https://appleid.apple.com`, audience one of your Apple client IDs) and answers `400` without changing anything if it isn't genuine. The event's `sub` is matched against stored Apple sign-ins; events for unknown users are acknowledged and ignored.
+Apple posts `{ "payload": "<JWT>" }` to `/webhooks/apple`. The server verifies the JWT against Apple's JWKS (RS256, issuer `https://appleid.apple.com`, audience one of your Apple client IDs) and answers `400` without changing anything if it isn't genuine (`503 provider_not_configured` if no Apple client ID is configured). The event's `sub` is matched against stored Apple sign-ins; events for unknown users are acknowledged and ignored.
 
 | Event | What the server does |
 |---|---|

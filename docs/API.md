@@ -139,7 +139,7 @@ Providers: `strava`, `withings`, `google_health`.
 | HEAD/GET/POST | `/webhooks/withings` | URL validation and notifications (`userid`, `appli`, form-encoded) |
 | POST | `/webhooks/apple` | Sign in with Apple server-to-server notifications: `{ "payload": "<JWT>" }` |
 
-`/webhooks/apple` is the only signed webhook. `payload` must be a JWT signed with Apple's keys (RS256, issuer `https://appleid.apple.com`, audience one of the Apple client IDs); its `events` claim (an object or a JSON-encoded string) carries `type` and `sub`. A valid notification returns `200 { "received": true }`, including for users the server doesn't know. Anything else returns `400` and changes nothing. Event handling (`consent-revoked`, `account-deleted`, `email-enabled`, `email-disabled`) is described in [AUTH_SETUP.md](AUTH_SETUP.md#server-to-server-notifications).
+`/webhooks/apple` is the only signed webhook. `payload` must be a JWT signed with Apple's keys (RS256, issuer `https://appleid.apple.com`, audience one of the Apple client IDs); its `events` claim (an object or a JSON-encoded string) carries `type` and `sub`. A valid notification returns `200 { "received": true }`, including for users the server doesn't know. Anything else returns `400` and changes nothing, or `503 provider_not_configured` if no Apple client ID (`APPLE_CLIENT_IDS` / `APPLE_SERVICES_ID`) is configured on the server. Event handling (`consent-revoked`, `account-deleted`, `email-enabled`, `email-disabled`) is described in [AUTH_SETUP.md](AUTH_SETUP.md#server-to-server-notifications).
 
 ## Operations
 

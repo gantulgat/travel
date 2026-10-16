@@ -41,7 +41,7 @@ Health data is among the most sensitive personal data there is. This page lists 
 * **Portability**: `GET /v1/me/export` streams everything as NDJSON (*Settings → Export my data*).
 * **Erasure**: `DELETE /v1/me` disconnects and revokes integrations, revokes Apple sign-in tokens at Apple, revokes sessions, and deletes all rows through foreign-key cascades. The audit trail keeps an anonymized `account.deleted` event with `user_id` set to NULL. Apple's `account-deleted` notification erases an account the same way when Apple was its only sign-in method (`details.reason = apple_account_deleted`). Third-party and Apple revocation is best effort: a provider outage never blocks the deletion.
 * **Audit log** (`audit_events`): sign-ups, sign-ins, identity links, exports, integration connect/disconnect, account deletion and Apple notifications (`auth.apple_consent_revoked`, `auth.apple_account_deleted`), with IP and user agent.
-* Logs redact `authorization`, `idToken`, `refreshToken` and the Apple body fields `authorizationCode`, `code` and `id_token`, and never include request bodies.
+* Logs redact `authorization`, `idToken`, `refreshToken` and the Apple body fields `authorizationCode`, `code` and `id_token`, and never include request bodies. Credential query parameters in logged URLs (`code`, `id_token`, `state`, `user`, `token`, `access_token`, `refresh_token`, `hub.verify_token`, as used by OAuth callbacks and webhook handshakes) are replaced with `REDACTED`.
 
 ## Your responsibilities when deploying
 

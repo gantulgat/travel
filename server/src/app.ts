@@ -18,6 +18,7 @@ import type { Config } from './config.js';
 import type { DB } from './db/database.js';
 import { AuditLog } from './audit/audit-log.js';
 import { AppleAuthClient, appleAudiences } from './auth/apple-client.js';
+import { redactUrl } from './lib/log-redaction.js';
 import { AppleNotificationHandler } from './auth/apple-notifications.js';
 import { AppleTokenService } from './auth/apple-tokens.js';
 import { APPLE_JWKS_URL, OidcIdTokenVerifier, type IdTokenVerifier } from './auth/id-token-verifier.js';
@@ -94,6 +95,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
               'req.body.id_token',
               'req.body.code',
             ],
+            serializers: {
+              req: (request: FastifyRequest) => ({
+                method: request.method,
+                url: redactUrl(request.url),
+                host: request.host,
+                remoteAddress: request.ip,
+              }),
+            },
             ...(config.NODE_ENV === 'development' ? { transport: { target: 'pino-pretty' } } : {}),
           },
     trustProxy: config.TRUST_PROXY,
@@ -129,18 +138,26 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     now: options.now,
   });
   const appleJwks = options.appleJwks ?? createRemoteJWKSet(new URL(APPLE_JWKS_URL));
+  const appleClient = new AppleAuthClient(
+    {
+      teamId: config.APPLE_TEAM_ID,
+      keyId: config.APPLE_KEY_ID,
+      privateKey: config.APPLE_PRIVATE_KEY,
+      servicesId: config.APPLE_SERVICES_ID,
+      redirectUri: new URL('/v1/auth/apple/callback', config.PUBLIC_BASE_URL).toString(),
+      now: options.now,
+    },
+    options.fetch,
+  );
+  if (appleAudiences(config).length > 0 && !appleClient.isConfigured()) {
+    // Sign-in still works, but App Store guideline 5.1.1(v) requires revoking Apple tokens on account deletion.
+    app.log.warn(
+      'Sign in with Apple is enabled but APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY are not all set: ' +
+        'Apple tokens will not be stored or revoked',
+    );
+  }
   const appleTokens = new AppleTokenService({
-    client: new AppleAuthClient(
-      {
-        teamId: config.APPLE_TEAM_ID,
-        keyId: config.APPLE_KEY_ID,
-        privateKey: config.APPLE_PRIVATE_KEY,
-        servicesId: config.APPLE_SERVICES_ID,
-        redirectUri: new URL('/v1/auth/apple/callback', config.PUBLIC_BASE_URL).toString(),
-        now: options.now,
-      },
-      options.fetch,
-    ),
+    client: appleClient,
     users,
     cipher,
     logger: app.log,

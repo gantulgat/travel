@@ -101,11 +101,18 @@ export class FakeIdentityProvider {
 
   /**
    * Sign in with Apple ID token. The `nonce` claim is SHA-256(rawNonce), as the app
-   * asks Apple for; pass rawNonce null for a token without one.
+   * asks Apple for; pass rawNonce null for a token without one. `expiresAt` is in
+   * epoch seconds (default: 10 minutes from now).
    */
   async appleToken(
     sub: string,
-    options: { rawNonce?: string | null; aud?: string; claims?: Record<string, unknown> } = {},
+    options: {
+      rawNonce?: string | null;
+      aud?: string;
+      iss?: string;
+      expiresAt?: number;
+      claims?: Record<string, unknown>;
+    } = {},
   ): Promise<string> {
     const rawNonce = options.rawNonce === undefined ? 'test-raw-nonce' : options.rawNonce;
     return this.sign(
@@ -116,7 +123,12 @@ export class FakeIdentityProvider {
         ...(rawNonce === null ? {} : { nonce: sha256(rawNonce), nonce_supported: true }),
         ...options.claims,
       },
-      { sub, iss: APPLE_ISSUER, aud: options.aud ?? APPLE_BUNDLE_ID },
+      {
+        sub,
+        iss: options.iss ?? APPLE_ISSUER,
+        aud: options.aud ?? APPLE_BUNDLE_ID,
+        expiresAt: options.expiresAt,
+      },
     );
   }
 
@@ -138,17 +150,20 @@ export class FakeIdentityProvider {
       .sign(this.privateKey);
   }
 
+  /** The standard claims are set last, so `claims` cannot override them; use `std` instead. */
   private async sign(
     claims: Record<string, unknown>,
-    std: { sub: string; iss: string; aud: string },
+    std: { sub: string; iss: string; aud: string; expiresAt?: number },
   ): Promise<string> {
+    // Ten minute lifetime; an explicit expiry moves the issue time back with it.
+    const expiresAt = std.expiresAt ?? Math.floor(Date.now() / 1000) + 600;
     return new SignJWT(claims)
       .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
       .setSubject(std.sub)
       .setIssuer(std.iss)
       .setAudience(std.aud)
-      .setIssuedAt()
-      .setExpirationTime('10m')
+      .setIssuedAt(expiresAt - 600)
+      .setExpirationTime(expiresAt)
       .sign(this.privateKey);
   }
 }

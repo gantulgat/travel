@@ -6,6 +6,6 @@
   "MICROSOFT_TENANT": "common",
   "MICROSOFT_REDIRECT_URI": "com.example.wholehealth://oauthredirect",
   "INTEGRATION_CALLBACK_SCHEME": "wholehealth",
-  "APPLE_SERVICES_ID": "com.example.wholehealth.signin",
+  "APPLE_SERVICES_ID": "",
   "APPLE_REDIRECT_URI": ""
 }

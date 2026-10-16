@@ -10,7 +10,7 @@ This page covers the infrastructure behind the **main data store**: the API serv
 | API server | Node.js 22 LTS (Docker image `server/Dockerfile`) | No | Stateless, so scale it horizontally. Serves the mobile app, OAuth callbacks and webhooks. |
 | Worker | Same image, `node dist/worker.js` | No | Integration syncs, Strava webhook processing, cron schedules. Run 1+ replicas. |
 | Database | **PostgreSQL 15–17** (17 recommended). **TimescaleDB 2.13+** extension recommended | **Yes** | Single source of truth. The job queue (pg-boss) also lives here, so **no Redis is needed**. |
-| Backups | `pg_dump` (bundled) and/or pgBackRest / WAL-G / managed PITR | Yes | See [DEPLOYMENT.md](DEPLOYMENT.md#backups). |
+| Backups | `pg_dump` (bundled) and/or pgBackRest / WAL-G / managed PITR | Yes | See [DEPLOYMENT.md](DEPLOYMENT.md#5-backups). |
 
 Supported operating systems: any 64-bit Linux that runs Docker 24+ (Ubuntu 24.04 LTS, Debian 12, RHEL 9, Amazon Linux 2023). The API also runs without Docker on any OS with Node.js 22.12+.
 
