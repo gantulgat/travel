@@ -24,6 +24,8 @@ void backgroundSyncDispatcher() {
     final prefs = AppPreferences();
     final tokens = SecureTokenStore();
     if (await tokens.read() == null || !await prefs.backgroundSyncEnabled()) return true;
+    // Scheduled at sign-in, which can be before the user connects Apple Health / Health Connect.
+    if (!await prefs.healthPermissionsRequested()) return true;
 
     final api = ApiClient(baseUrl: AppConfig.fromEnvironment.apiBaseUrl, tokenStore: tokens);
     final service = DeviceSyncService(api: HealthApi(api), reader: DeviceHealthReader(), prefs: prefs);

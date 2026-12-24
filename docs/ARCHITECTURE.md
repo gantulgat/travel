@@ -138,7 +138,7 @@ sequenceDiagram
   App->>App: store new cursor = sync start time
 ```
 
-The cursor only moves forward after every chunk has uploaded successfully, so a failure retries the whole window next time.
+The cursor only moves forward after every chunk has uploaded successfully, so a failure retries the whole window next time. It also stays put when a run reads nothing at all, because the health stores return empty results when read access hasn't been granted; the skipped window is then imported once it is.
 
 ### Cloud integrations (Strava, Withings, Google Health)
 

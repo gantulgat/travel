@@ -80,9 +80,11 @@ class DeviceSyncService {
       final deviceId = await _registerDevice();
       var samples = 0;
       var workouts = 0;
+      var readAnything = false;
       for (var start = from; start.isBefore(now); start = start.add(chunk)) {
         final end = start.add(chunk).isAfter(now) ? now : start.add(chunk);
         final points = await _reader.read(start, end);
+        readAnything = readAnything || points.isNotEmpty;
         final sampleUploads = points.expand(toSamples).toList();
         final workoutUploads = points.map(toWorkout).whereType<WorkoutUpload>().toList();
         for (var i = 0; i < sampleUploads.length; i += HealthApi.maxSamplesPerRequest) {
@@ -96,7 +98,9 @@ class DeviceSyncService {
           );
         }
       }
-      await _prefs.setLastDeviceSync(now);
+      // The health stores don't reliably report missing read access: an unauthorized read just comes
+      // back empty. Keep the cursor then, so the skipped window is imported once access is granted.
+      if (readAnything) await _prefs.setLastDeviceSync(now);
       await _prefs.setLastSyncError(null);
       return DeviceSyncResult(samples: samples, workouts: workouts, from: from, to: now);
     } catch (error) {

@@ -94,6 +94,24 @@ void main() {
     verifyNever(() => api.uploadSamples(any(), deviceId: any(named: 'deviceId')));
   });
 
+  test('a sync that reads nothing leaves the cursor so the window is imported later', () async {
+    // What a run looks like before the user has granted Apple Health / Health Connect access.
+    DateTime? cursor;
+    when(() => prefs.lastDeviceSync()).thenAnswer((_) async => cursor);
+    when(() => prefs.setLastDeviceSync(any())).thenAnswer((inv) async {
+      cursor = inv.positionalArguments.first as DateTime;
+    });
+    when(() => reader.read(any(), any())).thenAnswer((_) async => []);
+    await service().sync();
+    expect(cursor, isNull);
+
+    // Access granted: the full initial window is still read.
+    when(() => reader.read(any(), any())).thenAnswer((_) async => [steps(now, 1)]);
+    final result = await service().sync();
+    expect(result.from, now.subtract(DeviceSyncService.initialWindow));
+    expect(cursor, now);
+  });
+
   test('a failed upload keeps the cursor and records the error', () async {
     when(() => prefs.lastDeviceSync()).thenAnswer((_) async => now.subtract(const Duration(days: 1)));
     when(() => reader.read(any(), any())).thenAnswer((_) async => [steps(now, 1)]);
