@@ -14,7 +14,8 @@ val keystoreProperties = Properties().apply {
 
 android {
     namespace = "com.example.wholehealth"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler and flutter_reactive_ble must be compiled against API 37 or newer.
+    compileSdk = maxOf(37, flutter.compileSdkVersion)
     ndkVersion = flutter.ndkVersion
 
     signingConfigs {

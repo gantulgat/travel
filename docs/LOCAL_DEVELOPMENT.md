@@ -9,7 +9,7 @@ Run the whole system on one machine: database, API server, worker and the Flutte
 | Docker + Compose | 24+ / v2 | `docker compose version` |
 | Node.js | 22.12+ | `node --version` |
 | Flutter | 3.47+ (Dart 3.13) | `flutter --version` |
-| Android Studio (Android SDK 36, emulator) | latest | `flutter doctor` |
+| Android Studio (Android SDK 37, emulator) | latest | `flutter doctor` |
 | Xcode (for iOS, macOS only) | 26+ | `xcodebuild -version` |
 
 Google Sign-In and Microsoft Sign-In need OAuth client IDs even for local testing. Create them first with [AUTH_SETUP.md](AUTH_SETUP.md) (10 minutes). Sign in with Apple is optional locally and needs an Apple Developer Program membership. Strava, Withings and Google Health are optional; see [INTEGRATIONS.md](INTEGRATIONS.md).
