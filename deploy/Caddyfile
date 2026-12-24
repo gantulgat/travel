@@ -1,0 +1,37 @@
+{
+	email {$ACME_EMAIL}
+}
+
+# Automatic HTTPS (Let's Encrypt) for the API domain.
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	# Health data payloads can be large; keep in line with the API body limit (10 MB).
+	request_body {
+		max_size 12MB
+	}
+
+	# Resolve every API replica from Docker DNS and balance across them.
+	reverse_proxy {
+		dynamic a {
+			name api
+			port 8080
+			refresh 10s
+		}
+		lb_policy round_robin
+		lb_try_duration 5s
+		fail_duration 30s
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}

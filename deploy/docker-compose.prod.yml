@@ -1,0 +1,100 @@
+# Production stack for a single host (pilot / small deployments).
+# See docs/DEPLOYMENT.md. Usage (from this directory):
+#   cp ../server/.env.example .env   # then fill in secrets and set NODE_ENV=production
+#   export DOMAIN=api.example.com ACME_EMAIL=ops@example.com POSTGRES_PASSWORD=...
+#   docker compose -f docker-compose.prod.yml up -d --build
+name: wholehealth
+
+x-server-env: &server-env
+  env_file: .env
+  environment:
+    NODE_ENV: production
+    TRUST_PROXY: "true"
+    PUBLIC_BASE_URL: https://${DOMAIN:?set DOMAIN}
+    DATABASE_URL: postgres://wholehealth:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/wholehealth
+    ENABLE_TIMESCALE: "true"
+
+services:
+  db:
+    image: timescale/timescaledb:latest-pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wholehealth
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: wholehealth
+    command: ["postgres", "-c", "shared_buffers=1GB", "-c", "max_connections=200", "-c", "timescaledb.telemetry_level=off"]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wholehealth -d wholehealth"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    # No published port: the database is reachable only on the internal network.
+
+  migrate:
+    build: ../server
+    <<: *server-env
+    command: ["node", "dist/migrate.js"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: ../server
+    <<: *server-env
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    deploy:
+      replicas: 2
+
+  worker:
+    build: ../server
+    <<: *server-env
+    command: ["node", "dist/worker.js"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+
+  backup:
+    image: timescale/timescaledb:latest-pg17
+    restart: unless-stopped
+    environment:
+      PGHOST: db
+      PGUSER: wholehealth
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      PGDATABASE: wholehealth
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+    volumes:
+      - ./backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    entrypoint: ["/bin/sh", "-c", "while true; do /bin/sh /backup.sh; sleep 86400; done"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

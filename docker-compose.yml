@@ -1,0 +1,50 @@
+# Local development stack.
+#   docker compose up -d db          -> just PostgreSQL/TimescaleDB (run the API with `npm run dev`)
+#   docker compose --profile full up -> database + API + worker in containers
+name: wholehealth-dev
+
+services:
+  db:
+    image: timescale/timescaledb:latest-pg17
+    environment:
+      POSTGRES_USER: wholehealth
+      POSTGRES_PASSWORD: wholehealth
+      POSTGRES_DB: wholehealth
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wholehealth -d wholehealth"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    profiles: ["full"]
+    build: ./server
+    env_file: ./server/.env
+    environment:
+      DATABASE_URL: postgres://wholehealth:wholehealth@db:5432/wholehealth
+      NODE_ENV: development
+    command: ["sh", "-c", "node dist/migrate.js && node dist/index.js"]
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  worker:
+    profiles: ["full"]
+    build: ./server
+    env_file: ./server/.env
+    environment:
+      DATABASE_URL: postgres://wholehealth:wholehealth@db:5432/wholehealth
+      NODE_ENV: development
+    command: ["node", "dist/worker.js"]
+    depends_on:
+      api:
+        condition: service_started
+
+volumes:
+  db-data:

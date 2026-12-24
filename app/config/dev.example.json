@@ -1,0 +1,11 @@
+{
+  "API_BASE_URL": "http://10.0.2.2:8080",
+  "GOOGLE_SERVER_CLIENT_ID": "1234567890-web.apps.googleusercontent.com",
+  "GOOGLE_IOS_CLIENT_ID": "1234567890-ios.apps.googleusercontent.com",
+  "MICROSOFT_CLIENT_ID": "00000000-0000-0000-0000-000000000000",
+  "MICROSOFT_TENANT": "common",
+  "MICROSOFT_REDIRECT_URI": "com.example.wholehealth://oauthredirect",
+  "INTEGRATION_CALLBACK_SCHEME": "wholehealth",
+  "APPLE_SERVICES_ID": "",
+  "APPLE_REDIRECT_URI": ""
+}
