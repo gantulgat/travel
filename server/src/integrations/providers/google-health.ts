@@ -12,7 +12,7 @@ import type {
 } from '../types.js';
 
 /**
- * Google Health API v4 — the successor to the Fitbit Web API (shut down 30 Oct 2026)
+ * Google Health API v4 — the successor to the Fitbit Web API (turned off 2 Nov 2026)
  * and the Google Fit REST API. Covers Fitbit trackers, Pixel Watch and data synced
  * into the user's Google Health account.
  *

@@ -92,9 +92,9 @@ flutter run --dart-define-from-file=config/dev.json
 * **App**: `flutter analyze` is clean, and the unit and widget test suite passes. It covers health-data mapping, the Bluetooth scale protocol parser, the API client's token refresh, the sync service, the Apple nonce and sign-in request, and a sign-in → dashboard flow.
 * **Not run here**: native Android and iOS builds, real device sync, and live calls to Strava, Withings, Google and Apple (including a real Sign in with Apple). These need the Android SDK or Xcode and real developer credentials. The CI workflow includes an Android build job. Follow [MOBILE_APP.md](docs/MOBILE_APP.md) for the first device run.
 
-## Important platform notes (October 2026)
+## Important platform notes (December 2026)
 
-* **The Fitbit Web API shuts down on 30 Oct 2026.** Fitbit and Pixel Watch cloud data come through the **Google Health API** instead. That API uses *restricted* OAuth scopes, so you need Google's verification before going public. On Android you can also use the Fitbit app's Health Connect sync, which needs no server setup.
-* **The Google Fit APIs are being retired.** Google Fit data reaches the app through **Health Connect** on Android.
+* **The Fitbit Web API was turned off on 2 Nov 2026.** Fitbit and Pixel Watch cloud data come through the **Google Health API** instead. Google's documentation says it is not currently onboarding new projects to that API, so check that you can get access before relying on it ([details](docs/INTEGRATIONS.md#fitbit--pixel-watch-google-health-api)). It also uses *restricted* OAuth scopes, so you need Google's verification before going public. On Android, Health Connect sync from the Google Health app (the Fitbit app's new name since May 2026) needs no server setup.
+* **The Google Fit APIs are being retired** and have been closed to new developers since May 2024. This project doesn't use them: Google Fit data reaches the app through **Health Connect** on Android. During 2027 Google plans to move Google Fit users to the Google Health app.
 * **Samsung Health** shares data through **Health Connect**, which is Samsung's supported path for third-party apps. The app detects Samsung Health data and walks the user through enabling the sync.
 * **Apple Health has no server API.** Data can only be read on the iPhone, so the app uploads it, both in the foreground and with periodic background sync.

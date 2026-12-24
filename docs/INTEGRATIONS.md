@@ -4,7 +4,7 @@ Whole Health gets data in three ways:
 
 | Path | Sources | Where it runs | Works when the phone is off? |
 |---|---|---|---|
-| **On-device stores** | Apple Health (iOS), Health Connect (Android), and through them Samsung Health, Google Fit, the Fitbit app, Garmin Connect, Oura, Withings Health Mate, Renpho, Polar, Huawei, Zepp… | Flutter app → `POST /v1/health/samples/batch` | No: foreground and periodic background sync on the phone |
+| **On-device stores** | Apple Health (iOS), Health Connect (Android), and through them Samsung Health, Google Fit, Google Health (formerly the Fitbit app), Garmin Connect, Oura, Withings Health Mate, Renpho, Polar, Huawei, Zepp… | Flutter app → `POST /v1/health/samples/batch` | No: foreground and periodic background sync on the phone |
 | **Cloud APIs** | Strava, Withings, Fitbit / Pixel Watch (Google Health API) | Server worker, OAuth 2.0 | **Yes**: scheduled pulls and webhooks |
 | **Bluetooth** | Smart scales with the standard Weight Scale / Body Composition profile | Flutter app | No |
 
@@ -72,7 +72,7 @@ The *Connections* screen shows a Samsung Health card. It turns green once data f
 
 ## Google Fit
 
-Google is retiring the Google Fit APIs. New sign-ups closed in May 2024, and support ends in 2026. The supported route is **Google Fit → Health Connect**: Google Fit → Profile → Settings → *Manage connected apps → Health Connect*. The *Connections* screen detects Google Fit data (`com.google.android.apps.fitness`) and shows these steps. Users of Fitbit and Pixel Watch hardware should also connect **Fitbit & Google Health** below.
+Google is retiring the Google Fit APIs. They have been closed to new developers since 1 May 2024. Google originally said it would support them until the end of 2026; its [migration FAQ](https://developer.android.com/health-and-fitness/health-connect/migration/fit/faq) now promises advance notice instead of naming a date (checked December 2026). It also says that during 2027 Google Fit users will be able to migrate to the Google Health app. None of this affects Whole Health directly, because it never calls the Google Fit APIs. The supported route is **Google Fit → Health Connect**: Google Fit → Profile → Settings → *Manage connected apps → Health Connect*. The *Connections* screen detects Google Fit data (`com.google.android.apps.fitness`) and shows these steps. Users of Fitbit and Pixel Watch hardware should also connect **Fitbit & Google Health** below.
 
 ---
 
@@ -123,7 +123,9 @@ Withings authorization codes expire after about 30 seconds, so they are exchange
 
 ## Fitbit & Pixel Watch: Google Health API
 
-**The legacy Fitbit Web API is switched off on 30 October 2026.** Its successor is the **Google Health API** (`health.googleapis.com/v4`), which uses Google accounts and Google OAuth.
+**The legacy Fitbit Web API was turned off on 2 November 2026** (first planned for 30 October); requests to it now return `410 Gone`. Its successor is the **Google Health API** (`health.googleapis.com/v4`), which uses Google accounts and Google OAuth.
+
+> **Check access first**: Google's [overview page](https://developers.google.com/health/about) says it is not onboarding new projects to the Google Health API at this time, and that it is working to open access to more developers (as indexed in December 2026). Confirm that your project can enable the API before you do the setup below. Until it can, leave `GOOGLE_HEALTH_CLIENT_ID` empty, and the app shows this integration as *Not enabled on this server*.
 
 1. In the **same or another Google Cloud project**: **APIs & Services → Library → "Google Health API" → Enable**.
 2. **Google Auth Platform → Data access → Add scopes**:
@@ -141,11 +143,11 @@ Withings authorization codes expire after about 30 seconds, so they are exchange
 
 5. While the consent screen is in *Testing*, add your testers as **test users**.
 
-> **Production access**: all Google Health API scopes are **restricted**. Before more than 100 users can connect, Google requires OAuth app verification and a yearly third-party security assessment (CASA). Google has also staged API access for new projects. Check <https://developers.google.com/health> for the current onboarding status before planning a launch.
+> **Production access**: all Google Health API scopes are **restricted**. Before more than 100 users can connect, Google requires OAuth app verification and a yearly third-party security assessment (CASA). See Google's [app verification page](https://developers.google.com/health/app-verification).
 
 **Behavior**: the server imports daily step and distance totals (`dailyRollUp`), weight, body fat, SpO₂ and HRV readings, daily resting heart rate and respiratory rate, sleep sessions with stages, and exercise sessions (`list`). PKCE is used and tokens are refreshed automatically. Google Health webhooks need project-level subscriber setup, so this provider relies on the periodic pull (`SYNC_CRON`, default every 3 hours).
 
-> Android alternative without server setup: the Fitbit app can write to **Health Connect** (Fitbit app → Settings → Health Connect).
+> Android alternative without server setup or API access: the **Google Health app** (the Fitbit app was renamed in May 2026) can share data with **Health Connect**. Turn it on in the app's settings; the exact menu may differ between versions.
 
 ---
 
